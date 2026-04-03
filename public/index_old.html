@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Eisenhornator Elite Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap');
+        body { background-color: #020617; color: #f1f5f9; font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .font-brand { font-family: 'Archivo Black', sans-serif; text-transform: uppercase; font-style: italic; letter-spacing: -0.05em; }
+        .glass-card { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(12px); border: 1px solid rgba(59, 130, 246, 0.1); }
+        select { background-color: #0f172a !important; color: white !important; appearance: none; border: 1px solid #1e293b; border-radius: 12px; padding: 10px; }
+    </style>
+</head>
+<body class="pb-24">
+<div id="loginOverlay" class="fixed inset-0 z-[100] bg-[#020617] flex items-center justify-center p-6">
+        <div class="glass-card p-8 rounded-[2rem] w-full max-w-sm">
+            <h2 class="text-4xl font-brand text-blue-500 mb-8 text-center uppercase">Eisenhornator</h2>
+            <input type="text" id="authUser" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-white mb-4 outline-none" placeholder="NUTZERNAME">
+            <input type="password" id="authPw" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-white mb-6 outline-none" placeholder="PASSWORT">
+            <button onclick="handleAuth()" class="w-full bg-blue-600 text-white font-brand py-4 rounded-xl shadow-lg">LOGIN</button>
+        </div>
+    </div>
+
+    <div id="appContent" class="max-w-md mx-auto p-4 hidden">
+        <header class="flex justify-between items-center py-6">
+            <h1 class="text-2xl font-brand text-white italic">Eisenhornator <span class="text-blue-500 text-sm font-bold">PRO</span></h1>
+            <button onclick="logout()" class="text-[10px] bg-slate-800 px-4 py-2 rounded-lg text-slate-300 font-brand">Logout</button>
+        </header>
+
+        <div id="workoutArea" class="space-y-6">
+            <div class="flex justify-between items-center bg-slate-900/80 p-4 rounded-2xl border border-blue-900/30">
+                <span class="text-[10px] font-brand text-blue-400">DATUM</span>
+                <input type="date" id="sessionDate" class="bg-transparent text-white text-sm font-bold outline-none">
+            </div>
+            <div id="workoutContainer" class="space-y-4"></div>
+            <button onclick="addExerciseBlock()" class="w-full py-4 border-2 border-dashed border-slate-800 text-slate-500 rounded-2xl font-brand text-[10px] uppercase">+ Übung hinzufügen</button>
+            <button onclick="saveFullWorkout()" class="w-full bg-blue-600 text-white font-brand py-6 rounded-2xl shadow-xl text-xl uppercase tracking-widest">Session Speichern</button>
+        </div>
+        <div id="historyArchive" class="mt-12 space-y-4"></div>
+    </div>
+
+    <template id="exerciseTemplate">
+        <div class="exercise-block glass-card p-6 rounded-3xl relative border border-slate-800 mb-4">
+            <button onclick="this.parentElement.remove()" class="absolute -top-2 -right-2 bg-red-600 text-white w-8 h-8 rounded-full font-brand text-xl">×</button>
+            <input type="text" placeholder="ÜBUNG SUCHEN..." oninput="filterExerciseList(this)" class="search-input w-full bg-slate-900 border border-slate-700 rounded-t-xl p-3 text-sm text-blue-400 font-bold outline-none uppercase">
+            <select class="exercise-select w-full border border-slate-700 rounded-b-xl p-4 text-white font-brand outline-none mb-6"></select>
+            <div class="grid grid-cols-2 gap-4 mb-4">
+                <select class="piston-select bg-slate-950 p-3 rounded-xl text-white font-brand text-center"><option value="26">P26</option><option value="12">P12</option></select>
+                <div class="flex items-center justify-between bg-slate-950 p-3 rounded-xl px-4">
+                    <button onclick="adjustSets(this, -1)" class="text-white font-bold text-lg">-</button>
+                    <span class="set-count font-brand text-white text-xl">3</span>
+                    <button onclick="adjustSets(this, 1)" class="text-white font-bold text-lg">+</button>
+                </div>
+            </div>
+            <div class="sets-grid grid grid-cols-4 gap-2"></div>
+        </div>
+    </template>    
+<script>
+        const firebaseConfig = { apiKey: "AIzaSyBR8eJNNC-iEOpmRzvfz4yiOTLxKl5BqtU", authDomain: "eisenhornator.firebaseapp.com", projectId: "eisenhornator", storageBucket: "eisenhornator.firebasestorage.app", messagingSenderId: "954192549991", appId: "1:954192549991:web:e8ae2c57dc9f1124235cc2" };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        let currentUser = "", allExercises = [], allLogs = [];
+
+        function autoLoadHeight(select) {
+            const exerciseValue = select.value;
+            const block = select.closest('.exercise-block');
+            if (!exerciseValue) return;
+
+            console.log("Suche Daten für:", exerciseValue);
+            if (allLogs.length === 0) { console.warn("Historie noch leer!"); return; }
+
+            // Name normalisieren (alles klein, keine Nummern am Anfang)
+            const clean = (s) => s.toLowerCase().replace(/^[0-9]+:\s*/, "").trim();
+            const searchName = clean(exerciseValue);
+
+            // Suche den NEUESTEN Eintrag für diesen User
+            const lastLog = allLogs.find(l => 
+                l.userId.toLowerCase() === currentUser.toLowerCase() && 
+                clean(l.exercise) === searchName
+            );
+
+            if (lastLog) {
+                console.log("Treffer gefunden!", lastLog);
+                block.querySelector('.piston-select').value = lastLog.piston || "26";
+                block.querySelector('.set-count').textContent = lastLog.sets.length;
+                renderSets(block, lastLog.sets.length);
+                
+                setTimeout(() => {
+                    const selects = block.querySelectorAll('.set-select');
+                    lastLog.sets.forEach((val, i) => { if(selects[i]) selects[i].value = val; });
+                }, 100);
+            } else {
+                console.log("Keine alten Daten für diese Übung gefunden.");
+            }
+        }
+
+        function renderSets(block, count) {
+            const grid = block.querySelector('.sets-grid');
+            grid.innerHTML = '';
+            for(let i=1; i<=count; i++) {
+                grid.innerHTML += `<div class="bg-slate-950 p-2 rounded-xl border border-blue-900/20 text-center">
+                    <label class="text-[7px] text-blue-400 font-brand block mb-1">SATZ ${i}</label>
+                    <select class="set-select w-full bg-transparent text-xs text-white font-bold text-center outline-none">
+                        ${Array.from({length: 12}, (_, k) => `<option value="S${k+1}">S${k+1}</option>`).join('')}
+                    </select></div>`;
+            }
+        }
+function updateExerciseSelect(select, filter) {
+            select.innerHTML = '<option value="">-- WÄHLEN --</option>';
+            select.onchange = () => autoLoadHeight(select);
+            const f = filter.toLowerCase().trim();
+            allExercises.forEach(ex => {
+                const fullName = `${ex.id}: ${ex.name.toUpperCase()}`;
+                if (!f || ex.name.toLowerCase().includes(f) || ex.id.toLowerCase() === f) {
+                    let opt = document.createElement('option');
+                    opt.value = fullName; opt.textContent = fullName;
+                    select.appendChild(opt);
+                }
+            });
+        }
+
+        async function saveFullWorkout() {
+            const date = document.getElementById('sessionDate').value, blocks = document.querySelectorAll('.exercise-block'), batch = db.batch();
+            if(!date) return alert("Datum wählen!");
+            blocks.forEach(b => {
+                const ex = b.querySelector('.exercise-select').value;
+                if(ex) batch.set(db.collection('user_logs').doc(), {
+                    userId: currentUser, exercise: ex, piston: b.querySelector('.piston-select').value,
+                    sets: Array.from(b.querySelectorAll('.set-select')).map(s => s.value),
+                    date: date, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            });
+            await batch.commit(); alert("Gespeichert!"); location.reload();
+        }
+
+        async function loadHistoryArchived() {
+            console.log("Lade Historie...");
+            const snap = await db.collection('user_logs').orderBy('date', 'desc').get();
+            allLogs = snap.docs.map(doc => doc.data());
+            console.log(allLogs.length + " Logs geladen.");
+            const container = document.getElementById('historyArchive');
+            container.innerHTML = '<h3 class="font-brand text-xs text-slate-500 mb-4 text-center">HISTORIE</h3>';
+            allLogs.slice(0, 5).filter(l => l.userId === currentUser).forEach(log => {
+                container.innerHTML += `<div class="p-2 bg-slate-900/50 rounded-lg text-[9px] mb-1 flex justify-between font-brand">
+                    <span>${log.date}</span><span>${log.exercise}</span>
+                </div>`;
+            });
+        }
+
+        function addExerciseBlock() {
+            const container = document.getElementById('workoutContainer'), temp = document.getElementById('exerciseTemplate').content.cloneNode(true);
+            updateExerciseSelect(temp.querySelector('.exercise-select'), "");
+            renderSets(temp.querySelector('.exercise-block'), 3);
+            container.appendChild(temp);
+        }
+
+        function adjustSets(btn, d) {
+            const block = btn.closest('.exercise-block'), disp = block.querySelector('.set-count');
+            let n = Math.max(1, parseInt(disp.textContent) + d); disp.textContent = n; renderSets(block, n);
+        }
+
+        function filterExerciseList(input) { updateExerciseSelect(input.nextElementSibling, input.value); }
+
+        async function handleAuth() {
+            const user = document.getElementById('authUser').value.trim().toLowerCase(), pw = document.getElementById('authPw').value;
+            const doc = await db.collection('users').doc(user).get();
+            if (doc.exists && doc.data().password === pw) { localStorage.setItem('eh_user', user); location.reload(); }
+            else { alert("Falsch!"); }
+        }
+        function logout() { localStorage.clear(); location.reload(); }
+
+        async function init() {
+            currentUser = localStorage.getItem('eh_user'); if(!currentUser) return;
+            document.getElementById('loginOverlay').classList.add('hidden');
+            document.getElementById('appContent').classList.remove('hidden');
+            document.getElementById('sessionDate').valueAsDate = new Date();
+            const exSnap = await db.collection('exercises').orderBy('name').get();
+            allExercises = exSnap.docs.map(d => ({ id: d.id, name: d.data().name }));
+            await loadHistoryArchived();
+            addExerciseBlock();
+        }
+        init();
+    </script>
+</body>
+</html>        

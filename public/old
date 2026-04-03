@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Eisenhornator Elite Pro</title>
+    <link rel="icon" type="image/png" href="icon.png" sizes="192x192">
+    <link rel="apple-touch-icon" href="icon.png">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap');
+        body { background-color: #020617; color: #f1f5f9; font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .font-brand { font-family: 'Archivo Black', sans-serif; text-transform: uppercase; font-style: italic; letter-spacing: -0.05em; }
+        .text-gold { color: #d4af37; background: linear-gradient(to bottom, #fde68a, #d4af37); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .bg-gold { background: linear-gradient(to bottom, #fde68a, #d4af37); }
+        select, input[type="number"], input[type="text"] { background-color: #0f172a !important; color: white !important; appearance: none; border: 1px solid #1e293b; }
+        option { background-color: #0f172a !important; color: white !important; padding: 10px; }
+        .is-extra { border-color: #f59e0b !important; background-color: #451a03 !important; }
+        .glass-card { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(12px); border: 1px solid rgba(59, 130, 246, 0.1); }
+        .day-content { display: none; }
+        .day-header.active + .day-content { display: block; }
+        #infoModal { display: none; }
+        #infoModal.active { display: flex; animation: fadeIn 0.2s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+    </style>
+</head>
+<body class="pb-24">
+
+    <!-- INFO MODAL -->
+    <div id="infoModal" class="fixed inset-0 z-[200] bg-black/80 backdrop-blur-md flex items-center justify-center p-6">
+        <div class="glass-card p-8 rounded-[2rem] max-w-sm w-full border-blue-500/30 overflow-y-auto max-h-[90vh]">
+            <h3 class="text-2xl font-brand text-blue-500 mb-4 tracking-tighter">Infos</h3>
+            <div class="space-y-4 text-[11px] leading-relaxed text-slate-300">
+                <div>
+                    <strong class="text-white uppercase block mb-1">Vergleichs-Logik:</strong>
+                    Berechnung der <span class="text-blue-400">Intensität pro Satz</span>. 
+                    Ein Vergleich zwischen verschiedenen Satzanzahlen ist fair, da der Durchschnitt zählt.
+                </div>
+                <div class="grid grid-cols-1 gap-2 bg-slate-900/50 p-3 rounded-xl border border-slate-800">
+                    <strong class="text-amber-500 uppercase block mb-1">Status-Legende:</strong>
+                    <span>⚖️ <strong>PIONIER:</strong> Erste Daten für diese Übung.</span>
+                    <span>🔥 <strong>STARK:</strong> > 5% über dem Durchschnitt.</span>
+                    <span>✅ <strong>NORMAL:</strong> Im Bereich des Durchschnitts.</span>
+                    <span>🧊 <strong>STEIGERBAR:</strong> > 5% unter dem Schnitt.</span>
+                </div>
+                <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                    <strong class="text-blue-400 uppercase block mb-2">CSV Format:</strong>
+                    <code>Datum;Nutzer;Übung;Kolben;Sätze;Zusatz;Notiz</code>
+                </div>
+            </div>
+            <button onclick="toggleInfo()" class="w-full mt-6 bg-blue-600 py-3 rounded-xl font-brand text-sm text-white uppercase">Verstanden</button>
+        </div>
+    </div>
+
+    <div id="loginOverlay" class="fixed inset-0 z-[100] bg-[#020617] flex items-center justify-center p-6 text-center">
+        <div class="glass-card p-8 rounded-[2rem] shadow-2xl w-full max-w-sm border-blue-500/20">
+            <h2 class="text-4xl font-brand text-blue-500 mb-1 uppercase">Eisenhornator</h2>
+            <p class="text-gold font-brand text-xl mb-8 tracking-[0.2em]">Elite Pro</p>
+            <div class="space-y-4">
+                <input type="text" id="authUser" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-white outline-none uppercase" placeholder="NUTZERNAME">
+                <input type="password" id="authPw" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-white outline-none" placeholder="PASSWORT">
+                <input type="password" id="authSecret" class="hidden w-full bg-slate-950 border-2 border-amber-600/50 rounded-xl p-4 text-white outline-none italic" placeholder="SICHERHEITSWORT">
+                <div id="authButtons" class="grid grid-cols-2 gap-2">
+                    <button onclick="handleAuth('login')" class="bg-blue-600 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 text-xs">LOGIN</button>
+                    <button onclick="showRegistration()" class="bg-slate-800 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 border border-slate-700 text-xs uppercase">Neu Hier?</button>
+                </div>
+                <button id="btnRegAction" onclick="handleAuth('reg')" class="hidden w-full bg-amber-600 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 text-xs">ACCOUNT ERSTELLEN</button>
+                <button id="btnResetAction" onclick="handleAuth('reset')" class="hidden w-full bg-red-600 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 text-xs">PASSWORT ZURÜCKSETZEN</button>
+                <button id="btnCancel" onclick="cancelAuthMode()" class="hidden w-full text-slate-500 font-brand py-2 text-[10px] uppercase">Abbrechen</button>
+                <button id="btnResetToggle" onclick="showReset()" class="w-full text-slate-600 font-brand py-2 text-[9px] uppercase tracking-widest mt-2">Passwort vergessen?</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="appContent" class="w-full max-w-md md:max-w-3xl lg:max-w-6xl mx-auto p-4 hidden">
+        <header class="flex justify-between items-center py-6 mb-4">
+            <div>
+                <h1 class="text-2xl font-brand text-white leading-none">Eisenhornator</h1>
+                <div class="text-gold font-brand text-sm tracking-widest mt-1">Elite Pro</div>
+                <div id="roleBadge" class="text-[9px] font-bold uppercase text-slate-500 mt-1 tracking-widest font-brand">LADE...</div>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="toggleInfo()" class="w-10 h-10 rounded-full bg-blue-900/30 border border-blue-500/30 flex items-center justify-center text-blue-400 font-brand">?</button>
+                <button onclick="logout()" class="text-[10px] bg-slate-800 px-4 py-2 rounded-lg border border-slate-700 text-slate-300 font-brand uppercase">Logout</button>
+            </div>
+        </header>
+
+        <div id="workoutArea" class="space-y-6">
+            <div class="flex justify-between items-center bg-slate-900/80 p-4 rounded-2xl border border-blue-900/30">
+                <h2 class="text-xs font-brand text-blue-400 uppercase">Trainingstag</h2>
+                <input type="date" id="sessionDate" class="bg-transparent text-white text-sm font-bold outline-none">
+            </div>
+            <div id="workoutContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start"></div>
+            <button onclick="addExerciseBlock()" class="w-full py-4 border-2 border-dashed border-slate-800 text-slate-500 rounded-2xl font-brand text-[10px] uppercase">+ Übung Hinzufügen</button>
+            <button onclick="saveFullWorkout()" class="w-full bg-blue-600 text-white font-brand py-6 rounded-2xl shadow-xl text-xl active:scale-95 tracking-widest uppercase">Session Speichern</button>
+        </div>
+
+        <hr class="my-10 border-slate-900">
+
+        <div class="glass-card p-6 rounded-3xl mb-8 border-slate-800">
+            <h2 class="text-xs font-brand mb-4 text-slate-400 text-center uppercase">Archiv & Filter</h2>
+            <div class="space-y-4">
+                <input type="text" id="archiveSearch" oninput="loadHistoryArchived()" placeholder="IM ARCHIV SUCHEN..." class="w-full p-3 rounded-xl border border-slate-700 text-sm font-bold uppercase outline-none text-blue-400">
+                <div id="masterFilter" class="block">
+                    <select id="userSelector" onchange="loadHistoryArchived()" class="w-full p-3 rounded-xl border border-slate-700 text-sm font-bold uppercase"></select>
+                    <div class="grid grid-cols-2 gap-2 mt-4">
+                        <button onclick="exportCSV()" class="bg-slate-800 text-blue-400 font-brand py-3 rounded-xl text-[10px] border border-blue-900/30">EXPORT CSV</button>
+                        <label class="bg-slate-800 text-blue-400 font-brand py-3 rounded-xl text-[10px] border border-blue-900/30 cursor-pointer text-center">
+                            IMPORT CSV <input type="file" class="hidden" accept=".csv" onchange="importCSV(this)">
+                        </label>
+                        <button onclick="deleteFilteredRange()" class="col-span-2 bg-red-900/20 text-red-500 font-brand py-3 rounded-xl text-[10px] border border-red-500/20 mt-2 uppercase">Gefilterten Bereich löschen</button>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <select id="filterYear" onchange="loadHistoryArchived()" class="flex-1 border border-slate-700 p-3 rounded-xl text-sm font-bold uppercase"></select>
+                    <select id="filterMonth" onchange="loadHistoryArchived()" class="flex-1 border border-slate-700 p-3 rounded-xl text-sm font-bold uppercase">
+                        <option value="ALL">ALLE MONATE</option>
+                        <option value="0">JAN</option><option value="1">FEB</option><option value="2">MÄR</option>
+                        <option value="3">APR</option><option value="4">MAI</option><option value="5">JUN</option>
+                        <option value="6">JUL</option><option value="7">AUG</option><option value="8">SEP</option>
+                        <option value="9">OKT</option><option value="10">NOV</option><option value="11">DEZ</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+        <div id="historyArchive" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start"></div>
+    </div>
+
+    <template id="exerciseTemplate">
+        <div class="exercise-block glass-card p-6 rounded-3xl relative border border-slate-800 shadow-2xl">
+            <button onclick="this.parentElement.remove()" class="absolute -top-2 -right-2 bg-gold text-slate-950 w-8 h-8 rounded-full font-brand text-xl shadow-lg flex items-center justify-center">×</button>
+            <div class="flex justify-between items-center mb-4 text-[10px] font-brand">
+                <span class="text-slate-500 uppercase">Übung</span>
+                <label class="flex items-center gap-2 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20 cursor-pointer">
+                    <span class="text-amber-500">EXTRA</span>
+                    <input type="checkbox" class="extra-check w-4 h-4 accent-amber-500" onchange="toggleExtraStyle(this)">
+                </label>
+            </div>
+            <input type="text" placeholder="NAME ODER NR. SUCHEN..." oninput="filterExerciseList(this)" class="w-full bg-slate-900 border border-slate-700 rounded-t-xl p-3 text-sm text-blue-400 font-bold outline-none uppercase">
+            <select class="exercise-select w-full border border-slate-700 rounded-b-xl p-4 text-white font-brand text-base outline-none mb-6" onchange="autoLoadHeight(this)"></select>
+            <div class="grid grid-cols-3 gap-3 mb-6">
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Kolben</label>
+                    <select class="piston-select w-full bg-transparent text-sm font-brand text-white text-center outline-none" 
+        onchange="renderSets(this.closest('.exercise-block'), parseInt(this.closest('.exercise-block').querySelector('.set-count').textContent))">
+    <option value="26">P26</option>
+    <option value="12">P12</option>
+</select>
+                </div>
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Höhe (cm)</label>
+                    <input type="number" class="height-input w-full bg-transparent text-sm font-brand text-white text-center outline-none" min="0" max="230" placeholder="0" value="0">
+                </div>
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Sätze</label>
+                    <div class="flex items-center justify-between gap-1">
+                        <button onclick="adjustSets(this, -1)" class="w-6 h-6 bg-slate-800 rounded font-brand text-white text-sm">-</button>
+                        <span class="set-count font-brand text-white text-sm">3</span>
+                        <button onclick="adjustSets(this, 1)" class="w-6 h-6 bg-slate-800 rounded font-brand text-white text-sm">+</button>
+                    </div>
+                </div>
+            </div>
+            <div class="sets-grid grid grid-cols-4 gap-2 mb-4"></div>
+            <input type="text" class="notes-input w-full bg-slate-900/50 border border-slate-700 rounded-xl p-3 text-xs text-slate-400 italic" placeholder="Notiz...">
+        </div>
+    </template>
+    <script>
+        const weightTable = {
+    // Kolben 12: Linear 1-7 (3kg Schritte), danach progressiv bis 51kg
+    "12": {
+        1: 6,    1.5: 7.5,
+        2: 9,    2.5: 10.5,
+        3: 12,   3.5: 13.5,
+        4: 15,   4.5: 16.5,
+        5: 18,   5.5: 19.5,
+        6: 21,   6.5: 22.5,
+        7: 24,   7.5: 27.5, // Start Übergang
+        8: 31,   8.5: 33.5, // Max von 27-31
+        9: 36,   9.5: 38.5, // Max von 30-36
+        10: 41,  10.5: 43.5, // Max von 33-41
+        11: 46,  11.5: 48.5, // Max von 36-46
+        12: 51    // Max von 39-51
+    },
+    // Kolben 26: Linear 1-7 (6,5kg Schritte), danach progressiv bis 112kg
+    "26": {
+        1: 13,   1.5: 16.25,
+        2: 19.5, 2.5: 22.75,
+        3: 26,   3.5: 29.25,
+        4: 32.5, 4.5: 35.75,
+        5: 39,   5.5: 42.25,
+        6: 45.5, 6.5: 48.75,
+        7: 52,   7.5: 58,
+        8: 64,   8.5: 70,
+        9: 76,   9.5: 82,
+        10: 88,  10.5: 94,
+        11: 100, 11.5: 106,
+        12: 112
+    }
+};
+        const firebaseConfig = { apiKey: "AIzaSyBR8eJNNC-iEOpmRzvfz4yiOTLxKl5BqtU", authDomain: "eisenhornator.firebaseapp.com", projectId: "eisenhornator", storageBucket: "eisenhornator.firebasestorage.app", messagingSenderId: "954192549991", appId: "1:954192549991:web:e8ae2c57dc9f1124235cc2" };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        let isMaster = false, currentUser = "", allExercises = [], allLogs = [];
+
+        function toggleInfo() { document.getElementById('infoModal').classList.toggle('active'); }
+        function showRegistration() {
+            document.getElementById('authSecret').classList.remove('hidden');
+            document.getElementById('btnRegAction').classList.remove('hidden');
+            document.getElementById('btnCancel').classList.remove('hidden');
+            document.getElementById('authButtons').classList.add('hidden');
+            document.getElementById('btnResetToggle').classList.add('hidden');
+            document.getElementById('authSecret').placeholder = "SICHERHEITSWORT (FÜR RESET)";
+        }
+        function showReset() {
+            document.getElementById('authSecret').classList.remove('hidden');
+            document.getElementById('btnResetAction').classList.remove('hidden');
+            document.getElementById('btnCancel').classList.remove('hidden');
+            document.getElementById('authButtons').classList.add('hidden');
+            document.getElementById('btnResetToggle').classList.add('hidden');
+            document.getElementById('authPw').placeholder = "NEUES PASSWORT";
+            document.getElementById('authSecret').placeholder = "DEIN SICHERHEITSWORT";
+        }
+        function cancelAuthMode() {
+            document.getElementById('authSecret').classList.add('hidden');
+            document.getElementById('btnRegAction').classList.add('hidden');
+            document.getElementById('btnResetAction').classList.add('hidden');
+            document.getElementById('btnCancel').classList.add('hidden');
+            document.getElementById('authButtons').classList.remove('hidden');
+            document.getElementById('btnResetToggle').classList.remove('hidden');
+            document.getElementById('authPw').placeholder = "PASSWORT";
+        }
+        async function handleAuth(mode) {
+            const user = document.getElementById('authUser').value.trim().toLowerCase();
+            const pw = document.getElementById('authPw').value.trim();
+            const secret = document.getElementById('authSecret').value.trim().toLowerCase();
+            if (!user || !pw) return alert("BITTE NAMEN UND PASSWORT ANGEBEN!");
+            if (pw === "eisenhornator" && mode === 'login') { saveLogin(user, 'master'); return; }
+            const userRef = db.collection('users').doc(user);
+            try {
+                const doc = await userRef.get();
+                if (mode === 'reg') {
+                    if (doc.exists) return alert("NUTZERNAME BEREITS VERGEBEN!");
+                    if (!secret) return alert("BITTE SICHERHEITSWORT FESTLEGEN!");
+                    await userRef.set({ password: pw, secret: secret, role: 'user', created: new Date().toISOString() });
+                    alert("ACCOUNT ERSTELLT!"); saveLogin(user, 'user');
+                } else if (mode === 'reset') {
+                    if (!doc.exists) return alert("NUTZER NICHT GEFUNDEN!");
+                    if (doc.data().secret === secret) {
+                        await userRef.update({ password: pw });
+                        alert("PASSWORT ERFOLGREICH GEÄNDERT!"); saveLogin(user, doc.data().role || 'user');
+                    } else alert("SICHERHEITSWORT FALSCH!");
+                } else {
+                    if (doc.exists && doc.data().password === pw) saveLogin(user, doc.data().role || 'user');
+                    else alert("LOGIN DATEN FALSCH!");
+                }
+            } catch (e) { alert("FEHLER: " + e.message); }
+        }
+        function saveLogin(u, r) { localStorage.setItem('eh_user', u); localStorage.setItem('eh_role', r); location.reload(); }
+        function logout() { localStorage.clear(); location.reload(); }
+
+        // --- KORRIGIERTE SPEICHER-LOGIK (AUTO-LOAD) ---
+        async function autoLoadHeight(select) {
+            const block = select.closest('.exercise-block');
+            const hInput = block.querySelector('.height-input');
+            const pSelect = block.querySelector('.piston-select');
+            const sCountDisp = block.querySelector('.set-count');
+            
+            if(!select.value) return;
+            const last = allLogs.find(l => l.userId === currentUser && l.exercise === select.value);
+            
+            if(last) {
+                hInput.value = last.height || "0";
+                if(last.piston) pSelect.value = last.piston;
+                if(last.sets && last.sets.length > 0) {
+                    sCountDisp.textContent = last.sets.length;
+                    const grid = block.querySelector('.sets-grid');
+                    grid.innerHTML = '';
+                    const levels = []; for(let i=1; i<=12; i++) { levels.push(`S${i}`); if(i < 12) levels.push(`S${i}.5`); }
+                    last.sets.forEach((val, i) => {
+                        grid.innerHTML += `<div class="text-center bg-slate-950 rounded-xl p-2 border border-blue-900/20">
+                            <label class="text-[8px] text-blue-400 font-brand block mb-1 uppercase">Satz ${i+1}</label>
+                            <select onchange="syncSets(this, ${i+1})" class="set-select w-full bg-transparent text-[10px] text-white font-bold outline-none text-center">
+                                ${levels.map(lvl => `<option value="${lvl}" ${lvl === val ? 'selected' : ''}>${lvl}</option>`).join('')}
+                            </select></div>`;
+                    });
+                }
+            }
+        }
+
+        function addExerciseBlock() {
+            const container = document.getElementById('workoutContainer'), template = document.getElementById('exerciseTemplate').content.cloneNode(true);
+            updateExerciseSelect(template.querySelector('.exercise-select'), "");
+            renderSets(template.querySelector('.exercise-block'), 3);
+            container.appendChild(template);
+        }
+function renderSets(block, count) {
+    const grid = block.querySelector('.sets-grid'), 
+          existing = Array.from(grid.querySelectorAll('.set-select')), 
+          oldVals = existing.map(s => s.value), 
+          lastVal = oldVals.length > 0 ? oldVals[oldVals.length - 1] : "S8";
+    
+    const currentPiston = block.querySelector('.piston-select')?.value || "26";
+    
+    grid.innerHTML = '';
+    const levels = []; 
+    for(let i=1; i<=12; i++) { 
+        levels.push(`S${i}`); 
+        if(i < 12) levels.push(`S${i}.5`); 
+    }
+    
+    for(let i=1; i<=count; i++) {
+        const valToSet = oldVals[i-1] || lastVal;
+
+        grid.innerHTML += `
+            <div class="text-center bg-slate-950 rounded-xl p-2 border border-blue-900/20">
+                <label class="text-[8px] text-blue-400 font-brand block mb-1 uppercase tracking-tighter">Satz ${i}</label>
+                <select onchange="syncSets(this, ${i}); updateSingleKg(this);" class="set-select w-full bg-transparent text-[10px] text-white font-bold outline-none text-center">
+                    ${levels.map(lvl => {
+                        const lNum = parseFloat(lvl.replace('S', ''));
+                        const lKg = (weightTable[currentPiston] && weightTable[currentPiston][lNum]) ? weightTable[currentPiston][lNum] : "?";
+                        return `<option value="${lvl}" ${(lvl === valToSet) ? 'selected' : ''}>${lvl} (${lKg}kg)</option>`;
+                    }).join('')}
+                </select>
+                </div>`;
+    }
+}
+        function adjustSets(btn, d) {
+            const block = btn.closest('.exercise-block'), disp = block.querySelector('.set-count');
+            let n = Math.max(1, parseInt(disp.textContent) + d); disp.textContent = n; renderSets(block, n);
+        }
+        function syncSets(select, index) {
+            const all = Array.from(select.closest('.exercise-block').querySelectorAll('.set-select'));
+            for (let i = index; i < all.length; i++) all[i].value = select.value;
+        }
+        function updateExerciseSelect(select, filter) {
+            select.innerHTML = '<option value="">-- WÄHLEN --</option>';
+            const f = filter.toLowerCase().trim();
+            allExercises.forEach(ex => {
+                const matchName = ex.name.toLowerCase().includes(f), matchNumber = ex.id.toLowerCase() === f;
+                if (f === "" || matchName || matchNumber) {
+                    let opt = document.createElement('option'); opt.value = ex.name; opt.textContent = `${ex.id}: ${ex.name.toUpperCase()}`;
+                    select.appendChild(opt);
+                    if (matchNumber && f !== "") { select.value = ex.name; autoLoadHeight(select); }
+                }
+            });
+        }
+        function filterExerciseList(input) { updateExerciseSelect(input.nextElementSibling, input.value); }
+        function toggleExtraStyle(cb) { cb.closest('.exercise-block').classList.toggle('is-extra', cb.checked); }
+
+function updateYearFilterDropdown() {
+    const yearSelect = document.getElementById('filterYear');
+    const currentSelected = yearSelect.value;
+    
+    // Extrahiere alle Jahre aus den geladenen Logs
+    const years = allLogs.map(l => {
+        // Sicherer Zugriff auf das Jahr aus dem String "YYYY-MM-DD"
+        return l.date.split('-')[0];
+    });
+    
+    // Nur eindeutige Jahre, sortiert (neueste zuerst)
+    const uniqueYears = [...new Set(years)].sort((a, b) => b - a);
+
+    yearSelect.innerHTML = '<option value="ALL">ALLE JAHRE</option>';
+    uniqueYears.forEach(y => {
+        const opt = document.createElement('option');
+        opt.value = y;
+        opt.textContent = y;
+        if(y === currentSelected) opt.selected = true;
+        yearSelect.appendChild(opt);
+    });
+}
+
+        async function saveFullWorkout() {
+            const date = document.getElementById('sessionDate').value, blocks = document.querySelectorAll('.exercise-block'), batch = db.batch();
+            if(!date) return alert("DATUM WÄHLEN!");
+            blocks.forEach(b => {
+                const selectEl = b.querySelector('.exercise-select');
+const selectedOption = selectEl.options[selectEl.selectedIndex];
+const exDisplayName = selectedOption ? selectedOption.text : "";
+                if(exDisplayName) batch.set(db.collection('user_logs').doc(), {
+    userId: currentUser, 
+    exercise: exDisplayName, // <--- Hier speichern wir jetzt den Namen MIT Nummer
+    piston: b.querySelector('.piston-select').value,
+                    height: b.querySelector('.height-input').value || "0",
+                    sets: Array.from(b.querySelectorAll('.set-select')).map(s => s.value),
+                    isExtra: b.querySelector('.extra-check').checked, notes: b.querySelector('.notes-input').value,
+                    date: date, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            });
+            await batch.commit(); alert("WORKOUT GESPEICHERT!"); location.reload();
+        }
+
+function exportCSV() {
+            // Wir holen uns den aktuell eingestellten Filter (Name des Users oder "ALL")
+            const userSel = document.getElementById('userSelector').value;
+            const yr = document.getElementById('filterYear').value;
+            const mo = document.getElementById('filterMonth').value;
+
+            let csv = "\uFEFFDatum;Nutzer;Übung;Kolben;Höhe;Sätze;Extra;Notiz\n";
+            
+            // Wir filtern die Logs genau wie im Archiv, bevor wir sie in die CSV schreiben
+            const filteredForExport = allLogs.filter(l => {
+                const d = new Date(l.date);
+                const y = d.getFullYear().toString();
+                const m = d.getMonth().toString();
+                
+                const uMatch = (userSel === 'ALL' || l.userId === userSel);
+                const yMatch = (yr === "ALL" || y === yr);
+                const mMatch = (mo === "ALL" || m === mo);
+                
+                return uMatch && yMatch && mMatch;
+            });
+
+            filteredForExport.forEach(l => {
+                csv += `${l.date};${l.userId};${l.exercise};${l.piston};${l.height};${l.sets.join(",")};${l.isExtra?'Ja':'Nein'};${l.notes||""}\n`;
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            // Dateiname zeigt jetzt auch an, welcher User exportiert wurde
+            const fileName = userSel === 'ALL' ? 'Gesamt_Export' : `Export_${userSel}`;
+            link.download = `Eisenhornator_${fileName}_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+        }
+
+        function importCSV(input) {
+            if(!input.files[0]) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const lines = e.target.result.split('\n');
+                const batch = db.batch();
+                let count = 0;
+
+                lines.slice(1).forEach(line => {
+                    const c = line.split(';');
+                    if(c.length >= 6) {
+                        // 1. Datum korrigieren (Punkt zu Bindestrich)
+                        let rawDate = c[0].trim();
+                        if(rawDate.includes('.')) {
+                            const parts = rawDate.split('.');
+                            if(parts.length === 3) {
+                                rawDate = `${parts[2]}-${parts[1].padStart(2,'0')}-${parts[0].padStart(2,'0')}`;
+                            }
+                        }
+
+                        // 2. Sicherheits-Check für den Nutzer
+                        // Master darf importieren für wen er will, User importiert NUR für sich selbst
+                        const finalUserId = isMaster ? c[1].trim().toLowerCase() : currentUser;
+
+                        // 3. Eintrag in den Batch schreiben
+                        batch.set(db.collection('user_logs').doc(), {
+                            date: rawDate, 
+                            userId: finalUserId, 
+                            exercise: c[2].trim(), 
+                            piston: c[3].trim(), 
+                            height: c[4].trim(),
+                            sets: c[5].split(',').map(s => s.trim()), 
+                            // Erkennt "Ja", "true" oder "TRUE"
+                            isExtra: c[6] && (c[6].trim().toLowerCase() === 'ja' || c[6].trim().toLowerCase() === 'true'), 
+                            notes: c[7] ? c[7].trim() : "",
+                            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                        });
+                        count++;
+                    }
+                });
+
+                if(count > 0) { 
+                    await batch.commit(); 
+                    alert(count + " EINTRÄGE ERFOLGREICH IMPORTIERT!"); 
+                    location.reload(); 
+                } else {
+                    alert("KEINE GÜLTIGEN DATEN GEFUNDEN.");
+                }
+            };
+            reader.readAsText(input.files[0]);
+        }
+
+async function deleteFilteredRange() {
+            const yr = document.getElementById('filterYear').value;
+            const mo = document.getElementById('filterMonth').value;
+            // Wir nehmen jetzt immer den Wert aus dem Selector, 
+            // da dieser bei normalen Usern fest auf ihre ID eingestellt ist.
+            const userSel = document.getElementById('userSelector').value; 
+
+            if(!confirm("WIRKLICH ALLE GEFILTERTEN EINTRÄGE LÖSCHEN?")) return;
+            
+            const batch = db.batch(); 
+            let count = 0;
+
+            allLogs.forEach(l => {
+                const d = new Date(l.date), 
+                      y = d.getFullYear().toString(), 
+                      m = d.getMonth().toString();
+                
+                // Prüfung: Nutzer (oder ALLE), Jahr und Monat
+                const userMatch = (userSel === 'ALL' || l.userId === userSel);
+                const yearMatch = (yr === "ALL" || y === yr);
+                const monthMatch = (mo === "ALL" || m === mo);
+
+                if(userMatch && yearMatch && monthMatch) {
+                    batch.delete(db.collection('user_logs').doc(l.id)); 
+                    count++;
+                }
+            });
+
+            if(count > 0) { 
+                await batch.commit(); 
+                alert(count + " EINTRÄGE GELÖSCHT!"); 
+                allLogs = []; // Cache leeren für Neu-Laden
+                location.reload(); 
+            } else {
+                alert("KEINE EINTRÄGE ZUM LÖSCHEN GEFUNDEN.");
+            }
+        }
+
+function calculatePowerIndex(log) {
+            
+
+            const piston = log.piston || "26";
+            let totalKg = 0;
+
+            log.sets.forEach(s => {
+                // Entferne das 'S' und wandle in Zahl um (z.B. "S8.5" -> 8.5)
+                const level = parseFloat(s.replace('S', ''));
+                // Suche den kg-Wert in der Tabelle, falls nicht gefunden Standardwert
+                totalKg += weightTable[piston][level] || (level * (piston === "26" ? 4 : 2));
+            });
+
+            // Rückgabe des Durchschnittsgewichts dieser Übungseinheit in kg
+            return totalKg / log.sets.length;
+        }
+
+        function getComparison(log) {
+            const kgValue = calculatePowerIndex(log).toFixed(1);
+            const myIdx = calculatePowerIndex(log);
+            const peers = allLogs.filter(l => l.exercise === log.exercise && l.userId !== log.userId);
+            if (peers.length === 0) return { icon: '⚖️', txt: 'PIONIER' };
+            const avgIdx = peers.reduce((acc, p) => acc + calculatePowerIndex(p), 0) / peers.length;
+            if (myIdx > avgIdx * 1.05) return { icon: '🔥', txt: 'STARK' };
+            if (myIdx < avgIdx * 0.95) return { icon: '🧊', txt: 'STEIGERBAR' };
+            return { icon: '✅', txt: 'NORMAL' };
+        }
+
+async function loadHistoryArchived() {
+    const container = document.getElementById('historyArchive'), 
+          yr = document.getElementById('filterYear').value, 
+          mo = document.getElementById('filterMonth').value;
+    const searchTerm = document.getElementById('archiveSearch').value.toLowerCase();
+    
+    container.innerHTML = '<div class="text-center py-10 font-brand text-slate-700 animate-pulse">LADE DATEN...</div>';
+    
+    if (allLogs.length === 0) {
+        const snap = await db.collection('user_logs').orderBy('date', 'desc').get();
+        allLogs = snap.docs.map(doc => ({id: doc.id, ...doc.data()}));
+        // NEU: Nach dem Laden der Daten den Filter aktualisieren
+        updateYearFilterDropdown();
+    }
+
+    const userSel = document.getElementById('userSelector').value; 
+    
+    const filtered = allLogs.filter(l => {
+        const uMatch = (userSel === 'ALL' || l.userId === userSel);
+        if(!uMatch) return false;
+        if(searchTerm && !l.exercise.toLowerCase().includes(searchTerm) && !(l.notes && l.notes.toLowerCase().includes(searchTerm))) return false;
+        const d = new Date(l.date);
+        return (yr === "ALL" || d.getFullYear().toString() === yr) && (mo === "ALL" || d.getMonth().toString() === mo);
+    });
+
+    container.innerHTML = '';
+    if (filtered.length === 0) {
+        container.innerHTML = '<div class="text-center py-10 text-slate-500 font-brand border-2 border-dashed border-slate-800 rounded-3xl uppercase text-[10px]">Keine Einträge</div>';
+        return;
+    }
+
+    const days = {};
+    filtered.forEach(log => { if(!days[log.date]) days[log.date] = []; days[log.date].push(log); });
+
+    Object.keys(days).sort((a,b) => b.localeCompare(a)).forEach(date => {
+        let displayDate = new Date(date).toLocaleDateString('de-DE', {weekday:'short', day:'2-digit', month:'2-digit'});
+        let html = `<div class="mb-4">
+            <div onclick="this.classList.toggle('active')" class="day-header p-5 glass-card rounded-2xl flex justify-between items-center cursor-pointer border-blue-900/20">
+                <span class="text-sm font-brand text-white">${displayDate}</span>
+                <span class="text-[10px] font-brand text-blue-500 uppercase">${days[date].length} Übungen</span>
+            </div>
+            <div class="day-content p-4 space-y-3 bg-slate-900/30 rounded-b-2xl mt-[-10px] pt-6 border-x border-b border-blue-900/10">`;
+
+        days[date].forEach(log => {
+            const comp = getComparison(log);
+            // HIER WIRD DER KG-WERT BERECHNET
+            const avgKg = calculatePowerIndex(log).toFixed(1);
+
+            html += `
+            <div class="relative p-4 rounded-xl border ${log.isExtra ? 'is-extra' : 'border-slate-800 bg-slate-950/50'}">
+                <div class="flex justify-between items-start">
+                    <div class="flex-1">
+                        <div class="flex items-center gap-2 mb-2">
+                            <span class="text-[9px] font-brand text-blue-500">${log.userId.toUpperCase()}</span>
+                            <span class="text-[9px] bg-slate-900 px-2 py-0.5 rounded border border-slate-700 font-bold text-slate-300 uppercase">${comp.icon} ${comp.txt}</span>
+                            <span class="text-[9px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded border border-blue-500/20 font-bold tracking-tighter">${avgKg} KG Ø</span>
+                        </div>
+                        <div class="text-sm font-brand text-white italic tracking-tighter uppercase">${log.exercise}</div>
+                        <div class="flex gap-1.5 mt-3 flex-wrap">
+                           ${log.sets.map(s => {
+    const piston = log.piston || "26";
+    const level = parseFloat(s.replace('S', ''));
+    // Gewicht aus der Tabelle holen, Fallback auf "?" falls Stufe unbekannt
+    const kg = weightTable[piston] && weightTable[piston][level] ? weightTable[piston][level] : "?";
+    
+    return `<span class="bg-slate-900 text-blue-400 text-[10px] font-bold px-2 py-1 rounded border border-blue-900/20 font-brand">
+                ${s} <span class="text-[8px] text-slate-500 ml-0.5">${kg}kg</span>
+            </span>`;
+}).join('')}
+                        </div>
+                        ${log.notes ? `<div class="mt-2 text-[10px] text-slate-500 italic">"${log.notes}"</div>` : ''}
+                    </div>
+                    <div class="flex flex-col items-end gap-2">
+                        <div class="flex gap-4">
+                            <button class="text-gold" onclick="editFullEntry('${log.id}')">✎</button>
+                            <button class="text-[#d4af37]" onclick="deleteEntry('${log.id}')">🗑</button>
+                        </div>
+                        <div class="text-[10px] font-brand text-white bg-blue-900/40 px-2 py-1 rounded">P${log.piston}</div>
+                        <div class="text-[10px] font-brand text-blue-400 bg-slate-900 px-2 py-1 rounded border border-blue-900/20">📏 ${log.height || 0}cm</div>
+                    </div>
+                </div>
+            </div>`;
+        });
+        container.innerHTML += html + `</div></div>`;
+    });
+}
+async function editFullEntry(id) {
+            const log = allLogs.find(l => l.id === id);
+            if (!log) return;
+
+            // 1. Abfrage Sätze
+            const nSetsStr = prompt("Sätze (kommagetrennt, z.B. S8, S8.5, S9):", log.sets.join(','));
+            if (nSetsStr === null) return; // Abbruch
+
+            // 2. Abfrage Kolben
+            const nPiston = prompt("Kolben (26 oder 12):", log.piston || "26");
+            if (nPiston === null) return;
+
+            // 3. Abfrage Zusatzübung
+            const nExtra = confirm("Ist dies eine ZUSATZÜBUNG? (OK = Ja, Abbrechen = Nein)");
+
+            // 4. Abfrage Notiz
+            const nNot = prompt("Notiz:", log.notes || "");
+            if (nNot === null) return;
+
+            // Update in Firebase
+            try {
+                await db.collection('user_logs').doc(id).update({
+                    sets: nSetsStr.split(',').map(s => s.trim().toUpperCase()),
+                    piston: nPiston,
+                    isExtra: nExtra,
+                    notes: nNot
+                });
+                
+                alert("EINTRAG AKTUALISIERT!");
+                allLogs = []; // Cache leeren, damit Daten neu geladen werden
+                await loadHistoryArchived();
+            } catch (e) {
+                alert("Fehler beim Speichern: " + e.message);
+            }
+        }
+        async function deleteEntry(id) { if(confirm("LÖSCHEN?")) { await db.collection('user_logs').doc(id).delete(); allLogs = []; await loadHistoryArchived(); } }
+async function init() {
+            const user = localStorage.getItem('eh_user'); if(!user) return;
+            currentUser = user; isMaster = (localStorage.getItem('eh_role') === 'master');
+            
+            document.getElementById('loginOverlay').classList.add('hidden');
+            document.getElementById('appContent').classList.remove('hidden');
+            document.getElementById('roleBadge').textContent = isMaster ? `MASTER: ${currentUser}` : `USER: ${currentUser}`;
+            
+            // --- ÄNDERUNG: Tools für ALLE sichtbar machen ---
+            const sel = document.getElementById('userSelector');
+            document.getElementById('masterFilter').classList.remove('hidden');
+
+            if(isMaster) {
+                // Master darf alle wählen
+                const uSnap = await db.collection('users').get();
+                sel.innerHTML = '<option value="ALL">ALLE NUTZER</option>';
+                uSnap.forEach(u => sel.innerHTML += `<option value="${u.id}">${u.id.toUpperCase()}</option>`);
+                sel.disabled = false; 
+            } else {
+                // Normaler User ist auf sich selbst fixiert
+                sel.innerHTML = `<option value="${currentUser}">${currentUser.toUpperCase()}</option>`;
+                sel.disabled = true; // Verhindert, dass User den Filter umschalten
+            }
+
+            document.getElementById('sessionDate').valueAsDate = new Date();
+            // Die Jahre werden jetzt dynamisch in loadHistoryArchived über updateYearFilterDropdown() gesetzt.
+            
+            const exSnap = await db.collection('exercises').orderBy('name').get();
+            allExercises = exSnap.docs.map(d => ({ id: d.id, name: d.data().name }));
+            
+            addExerciseBlock(); 
+            loadHistoryArchived();
+        }
+        init();
+    </script>
+</body>
+</html>
+
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Eisenhornator Elite Pro</title>
+    <link rel="icon" type="image/png" href="icon.png" sizes="192x192">
+    <link rel="apple-touch-icon" href="icon.png">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap');
+        body { background-color: #020617; color: #f1f5f9; font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .font-brand { font-family: 'Archivo Black', sans-serif; text-transform: uppercase; font-style: italic; letter-spacing: -0.05em; }
+        .text-gold { color: #d4af37; background: linear-gradient(to bottom, #fde68a, #d4af37); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .bg-gold { background: linear-gradient(to bottom, #fde68a, #d4af37); }
+        select, input[type="number"], input[type="text"] { background-color: #0f172a !important; color: white !important; appearance: none; border: 1px solid #1e293b; }
+        option { background-color: #0f172a !important; color: white !important; padding: 10px; }
+        .is-extra { border-color: #f59e0b !important; background-color: #451a03 !important; }
+        .glass-card { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(12px); border: 1px solid rgba(59, 130, 246, 0.1); }
+        .day-content { display: none; }
+        .day-header.active + .day-content { display: block; }
+        #infoModal { display: none; }
+        #infoModal.active { display: flex; animation: fadeIn 0.2s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+    </style>
+</head>
+<body class="pb-24">
+
+<div id="infoModal" class="fixed inset-0 z-[200] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 hidden">
+    <div class="glass-card flex flex-col rounded-[2rem] max-w-sm w-full border-blue-500/30 max-h-[90vh] overflow-hidden">
+        
+        <div class="p-6 pb-2">
+            <h3 class="text-2xl font-brand text-blue-500 tracking-tighter uppercase italic">App-Infos</h3>
+        </div>
+
+        <div id="infoScrollContainer" class="flex-1 overflow-y-auto px-6 py-2 no-scrollbar" style="scrollbar-width: none; -ms-overflow-style: none;">
+            <style>#infoScrollContainer::-webkit-scrollbar { display: none; }</style>
+            
+            <div class="space-y-4 text-[11px] leading-relaxed text-slate-300">
+                <div>
+                    <strong class="text-white uppercase block mb-1">Vergleichs-Logik:</strong>
+                    Berechnung der <span class="text-blue-400">Intensität pro Satz</span>. 
+                    Der Durchschnitt zählt für einen fairen Vergleich.
+                </div>
+                
+                <div class="grid grid-cols-1 gap-2 bg-slate-900/50 p-3 rounded-xl border border-slate-800">
+                    <strong class="text-amber-500 uppercase block mb-1">Status-Legende:</strong>
+                    <span>⚖️ <strong>PIONIER:</strong> Erste Daten vorhanden.</span>
+                    <span>🔥 <strong>STARK:</strong> > 5% über Durchschnitt.</span>
+                    <span>✅ <strong>NORMAL:</strong> Im Bereich des Schnitts.</span>
+                    <span>🧊 <strong>STEIGERBAR:</strong> < 5% unter Schnitt.</span>
+                </div>
+
+                <div class="grid grid-cols-1 gap-2 bg-slate-900/50 p-3 rounded-xl border border-slate-800">
+                    <strong class="text-amber-500 uppercase block mb-1">CSV Format:</strong>
+                    <span>Datum;Nutzer;Übung;Sätze;Extra;Notiz</span>
+                    <span>01.01.2026;Test;37: RUDERN VORGEBEUGT MIT OBERGRIFF;S8,S7,S7,S7,S7;Nein;verdammt hart</span>
+                </div>
+                
+                <div class="pt-4 border-t border-slate-800 text-center pb-2">
+                    <p class="text-[9px] text-slate-500 uppercase mb-3 tracking-[0.2em]">Support the Project</p>
+                    <a href="https://paypal.me/zauberflo" target="_blank" 
+                       class="flex items-center justify-center gap-2 bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/50 text-blue-400 py-3 rounded-xl transition-all active:scale-95 group mb-4">
+                        <svg class="w-4 h-4 fill-blue-500 group-hover:scale-110 transition-transform" viewBox="0 0 24 24">
+                            <path d="M7.076 21.337H2.47a.641.641 0 0 1-.633-.74L4.944 3.72a.641.641 0 0 1 .632-.54h7.59c3.9 0 5.485 1.95 4.81 5.86-.53 3.08-2.67 4.96-5.46 4.96H10.1l-.813 5.053a.32.32 0 0 0 .317.371h1.492a.641.641 0 0 1 .633.74l-.4 2.493a.32.32 0 0 1-.317.27z"/>
+                        </svg>
+                        <span class="font-brand text-[10px] uppercase tracking-widest">Spende via PayPal</span>
+                    </a>
+                    
+                    <!-- Copyright Section -->
+                    <div class="mt-6 pt-4 border-t border-slate-900/50">
+                        <p class="text-[8px] text-slate-600 uppercase tracking-widest">
+                            &copy; 2026 by 
+                            <a href="mailto:zauberflo@gmail.com" class="text-slate-500 hover:text-blue-400 transition-colors">Florian Gabriel</a>
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-6 pt-2">
+            <button onclick="toggleInfo()" class="w-full bg-blue-600 py-3 rounded-xl font-brand text-sm text-white uppercase shadow-lg shadow-blue-900/20 active:scale-95 transition-all">
+                Verstanden
+            </button>
+        </div>
+    </div>
+</div>
+<div id="loginOverlay" class="fixed inset-0 z-[100] bg-[#020617] flex items-center justify-center p-4 text-center overflow-y-auto">
+    <!-- max-w von 400px auf 500px erhöht für mehr "Atemraum" im Querformat -->
+    <div class="glass-card p-6 sm:p-10 rounded-[2rem] shadow-2xl w-full max-w-[500px] border-blue-500/20 my-auto">
+        
+        <div class="mb-2 w-full overflow-hidden">
+            <!-- Font-Size leicht reduziert und Word-Break hinzugefügt -->
+            <h2 class="font-brand text-blue-500 uppercase italic tracking-tighter break-all sm:break-normal" 
+                style="font-size: clamp(1.4rem, 8vw, 2.5rem); line-height: 1.1; display: block; width: 100%;">
+                Eisenhornator
+            </h2>
+        </div>
+        
+        <p class="text-gold font-brand text-base sm:text-lg mb-6 tracking-[0.2em] opacity-90 uppercase">Elite Pro</p>
+        
+        <div class="space-y-3 sm:space-y-4">
+            <input type="text" id="authUser" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 sm:p-4 text-white outline-none uppercase text-sm focus:border-blue-500 transition-colors" placeholder="NUTZERNAME">
+            <input type="password" id="authPw" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 sm:p-4 text-white outline-none text-sm focus:border-blue-500 transition-colors" placeholder="PASSWORT">
+            <input type="password" id="authSecret" class="hidden w-full bg-slate-950 border-2 border-amber-600/50 rounded-xl p-3 sm:p-4 text-white outline-none italic text-sm" placeholder="SICHERHEITSWORT">
+            
+            <div id="authButtons" class="grid grid-cols-2 gap-2">
+                <button onclick="handleAuth('login')" class="bg-blue-600 text-white font-brand py-3 sm:py-4 rounded-xl shadow-lg active:scale-95 text-[10px] sm:text-xs">LOGIN</button>
+                <button onclick="showRegistration()" class="bg-slate-800 text-white font-brand py-3 sm:py-4 rounded-xl shadow-lg active:scale-95 border border-slate-700 text-[10px] sm:text-xs uppercase">Neu Hier?</button>
+            </div>
+            
+            <!-- Restliche Buttons bleiben gleich -->
+            <button id="btnRegAction" onclick="handleAuth('reg')" class="hidden w-full bg-amber-600 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 text-xs uppercase">Account Erstellen</button>
+            <button id="btnResetAction" onclick="handleAuth('reset')" class="hidden w-full bg-red-600 text-white font-brand py-4 rounded-xl shadow-lg active:scale-95 text-xs uppercase">Passwort Zurücksetzen</button>
+            <button id="btnCancel" onclick="cancelAuthMode()" class="hidden w-full text-slate-500 font-brand py-2 text-[10px] uppercase">Abbrechen</button>
+            <button id="btnResetToggle" onclick="showReset()" class="w-full text-slate-600 font-brand py-2 text-[9px] uppercase tracking-widest mt-2">Passwort vergessen?</button>
+        </div>
+    </div>
+</div>
+
+    <div id="appContent" class="w-full max-w-md md:max-w-3xl lg:max-w-6xl mx-auto p-4 hidden">
+        <header class="flex justify-between items-center py-6 mb-4">
+            <div>
+                <h1 class="text-2xl font-brand text-white leading-none">Eisenhornator</h1>
+                <div class="text-gold font-brand text-sm tracking-widest mt-1">Elite Pro</div>
+                <div id="roleBadge" class="text-[9px] font-bold uppercase text-slate-500 mt-1 tracking-widest font-brand">LADE...</div>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="toggleInfo()" class="w-10 h-10 rounded-full bg-blue-900/30 border border-blue-500/30 flex items-center justify-center text-blue-400 font-brand">?</button>
+                <button onclick="logout()" class="text-[10px] bg-slate-800 px-4 py-2 rounded-lg border border-slate-700 text-slate-300 font-brand uppercase">Logout</button>
+            </div>
+        </header>
+
+        <div id="workoutArea" class="space-y-6">
+            <div class="flex justify-between items-center bg-slate-900/80 p-4 rounded-2xl border border-blue-900/30">
+                <h2 class="text-xs font-brand text-blue-400 uppercase">Trainingstag</h2>
+                <input type="date" id="sessionDate" class="bg-transparent text-white text-sm font-bold outline-none">
+            </div>
+            <div id="workoutContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start"></div>
+            <button onclick="addExerciseBlock()" class="w-full py-4 border-2 border-dashed border-slate-800 text-slate-500 rounded-2xl font-brand text-[10px] uppercase">+ Übung Hinzufügen</button>
+            <button onclick="saveFullWorkout()" class="w-full bg-blue-600 text-white font-brand py-6 rounded-2xl shadow-xl text-xl active:scale-95 tracking-widest uppercase">Session Speichern</button>
+        </div>
+
+        <hr class="my-10 border-slate-900">
+
+        <div class="glass-card p-6 rounded-3xl mb-8 border-slate-800">
+            <h2 class="text-xs font-brand mb-4 text-slate-400 text-center uppercase">Archiv & Filter</h2>
+            <div class="space-y-4">
+                <input type="text" id="archiveSearch" oninput="loadHistoryArchived()" placeholder="IM ARCHIV SUCHEN..." class="w-full p-3 rounded-xl border border-slate-700 text-sm font-bold uppercase outline-none text-blue-400">
+                <div id="masterFilter" class="block">
+                    <select id="userSelector" onchange="loadHistoryArchived()" class="w-full p-3 rounded-xl border border-slate-700 text-sm font-bold uppercase"></select>
+                    <div class="grid grid-cols-2 gap-2 mt-4">
+                        <button onclick="exportCSV()" class="bg-slate-800 text-blue-400 font-brand py-3 rounded-xl text-[10px] border border-blue-900/30">EXPORT CSV</button>
+                        <label class="bg-slate-800 text-blue-400 font-brand py-3 rounded-xl text-[10px] border border-blue-900/30 cursor-pointer text-center">
+                            IMPORT CSV <input type="file" class="hidden" accept=".csv" onchange="importCSV(this)">
+                        </label>
+                        <button onclick="deleteFilteredRange()" class="col-span-2 bg-red-900/20 text-red-500 font-brand py-3 rounded-xl text-[10px] border border-red-500/20 mt-2 uppercase">Gefilterten Bereich löschen</button>
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <select id="filterYear" onchange="loadHistoryArchived()" class="flex-1 border border-slate-700 p-3 rounded-xl text-sm font-bold uppercase"></select>
+                    <select id="filterMonth" onchange="loadHistoryArchived()" class="flex-1 border border-slate-700 p-3 rounded-xl text-sm font-bold uppercase">
+                        <option value="ALL">ALLE MONATE</option>
+                        <option value="0">JAN</option><option value="1">FEB</option><option value="2">MÄR</option>
+                        <option value="3">APR</option><option value="4">MAI</option><option value="5">JUN</option>
+                        <option value="6">JUL</option><option value="7">AUG</option><option value="8">SEP</option>
+                        <option value="9">OKT</option><option value="10">NOV</option><option value="11">DEZ</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+        <div id="historyArchive" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start"></div>
+    </div>
+
+    <template id="exerciseTemplate">
+        <div class="exercise-block glass-card p-6 rounded-3xl relative border border-slate-800 shadow-2xl">
+            <button onclick="this.parentElement.remove()" class="absolute -top-2 -right-2 bg-gold text-slate-950 w-8 h-8 rounded-full font-brand text-xl shadow-lg flex items-center justify-center">×</button>
+            <div class="flex justify-between items-center mb-4 text-[10px] font-brand">
+                <span class="text-slate-500 uppercase">Übung</span>
+                <label class="flex items-center gap-2 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20 cursor-pointer">
+                    <span class="text-amber-500">EXTRA</span>
+                    <input type="checkbox" class="extra-check w-4 h-4 accent-amber-500" onchange="toggleExtraStyle(this)">
+                </label>
+            </div>
+            <input type="text" placeholder="NAME ODER NR. SUCHEN..." oninput="filterExerciseList(this)" class="w-full bg-slate-900 border border-slate-700 rounded-t-xl p-3 text-sm text-blue-400 font-bold outline-none uppercase">
+            <select class="exercise-select w-full border border-slate-700 rounded-b-xl p-4 text-white font-brand text-base outline-none mb-6" onchange="autoLoadHeight(this)"></select>
+            <div class="grid grid-cols-3 gap-3 mb-6">
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Kolben</label>
+                    <select class="piston-select w-full bg-transparent text-sm font-brand text-white text-center outline-none" 
+        onchange="renderSets(this.closest('.exercise-block'), parseInt(this.closest('.exercise-block').querySelector('.set-count').textContent))">
+    <option value="26">P26</option>
+    <option value="12">P12</option>
+</select>
+                </div>
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Höhe (cm)</label>
+                    <input type="number" class="height-input w-full bg-transparent text-sm font-brand text-white text-center outline-none" min="0" max="230" placeholder="0" value="0">
+                </div>
+                <div class="bg-slate-950 p-3 rounded-2xl border border-blue-900/20 text-center">
+                    <label class="block text-[8px] font-brand text-blue-400 mb-1 uppercase">Sätze</label>
+                    <div class="flex items-center justify-between gap-1">
+                        <button onclick="adjustSets(this, -1)" class="w-6 h-6 bg-slate-800 rounded font-brand text-white text-sm">-</button>
+                        <span class="set-count font-brand text-white text-sm">3</span>
+                        <button onclick="adjustSets(this, 1)" class="w-6 h-6 bg-slate-800 rounded font-brand text-white text-sm">+</button>
+                    </div>
+                </div>
+            </div>
+            <div class="sets-grid grid grid-cols-4 gap-2 mb-4"></div>
+            <input type="text" class="notes-input w-full bg-slate-900/50 border border-slate-700 rounded-xl p-3 text-xs text-slate-400 italic" placeholder="Notiz...">
+        </div>
+    </template>
+    <script>
+        const weightTable = {
+    // Kolben 12: Linear 1-7 (3kg Schritte), danach progressiv bis 51kg
+    "12": {
+        1: 6,    1.5: 7.5,
+        2: 9,    2.5: 10.5,
+        3: 12,   3.5: 13.5,
+        4: 15,   4.5: 16.5,
+        5: 18,   5.5: 19.5,
+        6: 21,   6.5: 22.5,
+        7: 24,   7.5: 27.5, // Start Übergang
+        8: 31,   8.5: 33.5, // Max von 27-31
+        9: 36,   9.5: 38.5, // Max von 30-36
+        10: 41,  10.5: 43.5, // Max von 33-41
+        11: 46,  11.5: 48.5, // Max von 36-46
+        12: 51    // Max von 39-51
+    },
+    // Kolben 26: Linear 1-7 (6,5kg Schritte), danach progressiv bis 112kg
+    "26": {
+        1: 13,   1.5: 16.25,
+        2: 19.5, 2.5: 22.75,
+        3: 26,   3.5: 29.25,
+        4: 32.5, 4.5: 35.75,
+        5: 39,   5.5: 42.25,
+        6: 45.5, 6.5: 48.75,
+        7: 52,   7.5: 58,
+        8: 64,   8.5: 70,
+        9: 76,   9.5: 82,
+        10: 88,  10.5: 94,
+        11: 100, 11.5: 106,
+        12: 112
+    }
+};
+        const firebaseConfig = { apiKey: "AIzaSyBR8eJNNC-iEOpmRzvfz4yiOTLxKl5BqtU", authDomain: "eisenhornator.firebaseapp.com", projectId: "eisenhornator", storageBucket: "eisenhornator.firebasestorage.app", messagingSenderId: "954192549991", appId: "1:954192549991:web:e8ae2c57dc9f1124235cc2" };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        let isMaster = false, currentUser = "", allExercises = [], allLogs = [];
+
+        function toggleInfo() { document.getElementById('infoModal').classList.toggle('active'); }
+        function showRegistration() {
+            document.getElementById('authSecret').classList.remove('hidden');
+            document.getElementById('btnRegAction').classList.remove('hidden');
+            document.getElementById('btnCancel').classList.remove('hidden');
+            document.getElementById('authButtons').classList.add('hidden');
+            document.getElementById('btnResetToggle').classList.add('hidden');
+            document.getElementById('authSecret').placeholder = "SICHERHEITSWORT (FÜR RESET)";
+        }
+        function showReset() {
+            document.getElementById('authSecret').classList.remove('hidden');
+            document.getElementById('btnResetAction').classList.remove('hidden');
+            document.getElementById('btnCancel').classList.remove('hidden');
+            document.getElementById('authButtons').classList.add('hidden');
+            document.getElementById('btnResetToggle').classList.add('hidden');
+            document.getElementById('authPw').placeholder = "NEUES PASSWORT";
+            document.getElementById('authSecret').placeholder = "DEIN SICHERHEITSWORT";
+        }
+        function cancelAuthMode() {
+            document.getElementById('authSecret').classList.add('hidden');
+            document.getElementById('btnRegAction').classList.add('hidden');
+            document.getElementById('btnResetAction').classList.add('hidden');
+            document.getElementById('btnCancel').classList.add('hidden');
+            document.getElementById('authButtons').classList.remove('hidden');
+            document.getElementById('btnResetToggle').classList.remove('hidden');
+            document.getElementById('authPw').placeholder = "PASSWORT";
+        }
+        async function handleAuth(mode) {
+            const user = document.getElementById('authUser').value.trim().toLowerCase();
+            const pw = document.getElementById('authPw').value.trim();
+            const secret = document.getElementById('authSecret').value.trim().toLowerCase();
+            if (!user || !pw) return alert("BITTE NAMEN UND PASSWORT ANGEBEN!");
+            if (pw === "eisenhornator" && mode === 'login') { saveLogin(user, 'master'); return; }
+            const userRef = db.collection('users').doc(user);
+            try {
+                const doc = await userRef.get();
+                if (mode === 'reg') {
+                    if (doc.exists) return alert("NUTZERNAME BEREITS VERGEBEN!");
+                    if (!secret) return alert("BITTE SICHERHEITSWORT FESTLEGEN!");
+                    await userRef.set({ password: pw, secret: secret, role: 'user', created: new Date().toISOString() });
+                    alert("ACCOUNT ERSTELLT!"); saveLogin(user, 'user');
+                } else if (mode === 'reset') {
+                    if (!doc.exists) return alert("NUTZER NICHT GEFUNDEN!");
+                    if (doc.data().secret === secret) {
+                        await userRef.update({ password: pw });
+                        alert("PASSWORT ERFOLGREICH GEÄNDERT!"); saveLogin(user, doc.data().role || 'user');
+                    } else alert("SICHERHEITSWORT FALSCH!");
+                } else {
+                    if (doc.exists && doc.data().password === pw) saveLogin(user, doc.data().role || 'user');
+                    else alert("LOGIN DATEN FALSCH!");
+                }
+            } catch (e) { alert("FEHLER: " + e.message); }
+        }
+        function saveLogin(u, r) { localStorage.setItem('eh_user', u); localStorage.setItem('eh_role', r); location.reload(); }
+        function logout() { localStorage.clear(); location.reload(); }
+
+        // --- KORRIGIERTE SPEICHER-LOGIK (AUTO-LOAD) ---
+        function autoLoadHeight(select) {
+    const block = select.closest('.exercise-block');
+    if (!select.value || !allLogs || allLogs.length === 0) return;
+
+    // Normalisierung für den Namensvergleich
+    const normalize = (str) => {
+        if (!str) return "";
+        return str.split(':').pop().toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+    };
+
+    const searchName = normalize(select.value);
+    const activeUser = currentUser.toLowerCase().trim();
+
+    // Suche den neuesten Log-Eintrag
+    const last = allLogs.find(l => {
+        const logUser = (l.userId || "").toLowerCase().trim();
+        const logEx = normalize(l.exercise);
+        return logUser === activeUser && logEx === searchName;
+    });
+
+    if (last) {
+        // 1. Kolben & Höhe (Standard-Werte abfangen)
+        block.querySelector('.piston-select').value = last.piston || "26";
+        block.querySelector('.height-input').value = last.height || "0";
+
+        // 2. SÄTZE-LOGIK (Die Rettung für alte Daten)
+        let finalSets = [];
+
+        if (Array.isArray(last.sets)) {
+            // Check: Ist es das alte Format ["S6/S5/S5"]?
+            if (last.sets.length === 1 && last.sets[0].includes('/')) {
+                finalSets = last.sets[0].split('/').map(s => s.trim().toUpperCase());
+            } else {
+                // Es ist das neue Format ["S7", "S8"]
+                finalSets = last.sets;
+            }
+        }
+
+        if (finalSets.length > 0) {
+            const count = finalSets.length;
+            block.querySelector('.set-count').textContent = count;
+            
+            // Grid neu zeichnen
+            renderSets(block, count);
+            
+            // Werte in die Selects schreiben
+            setTimeout(() => {
+                const selects = block.querySelectorAll('.set-select');
+                finalSets.forEach((val, i) => {
+                    if (selects[i]) {
+                        // Falls in der DB nur "6" steht, machen wir "S6" draus
+                        const formattedVal = val.startsWith('S') ? val : 'S' + val;
+                        selects[i].value = formattedVal;
+                    }
+                });
+            }, 50);
+        }
+    }
+}
+
+        function addExerciseBlock() {
+            const container = document.getElementById('workoutContainer'), template = document.getElementById('exerciseTemplate').content.cloneNode(true);
+            updateExerciseSelect(template.querySelector('.exercise-select'), "");
+            renderSets(template.querySelector('.exercise-block'), 3);
+            container.appendChild(template);
+        }
+
+function updateSingleKg(el) { /* Platzhalter für kg-Berechnung */ }
+
+function renderSets(block, count) {
+    const grid = block.querySelector('.sets-grid'), 
+          existing = Array.from(grid.querySelectorAll('.set-select')), 
+          oldVals = existing.map(s => s.value), 
+          lastVal = oldVals.length > 0 ? oldVals[oldVals.length - 1] : "S8";
+    
+    const currentPiston = block.querySelector('.piston-select')?.value || "26";
+    
+    grid.innerHTML = '';
+    const levels = []; 
+    for(let i=1; i<=12; i++) { 
+        levels.push(`S${i}`); 
+        if(i < 12) levels.push(`S${i}.5`); 
+    }
+    
+    for(let i=1; i<=count; i++) {
+        const valToSet = oldVals[i-1] || lastVal;
+        grid.innerHTML += `
+            <div class="text-center bg-slate-950 rounded-xl p-2 border border-blue-900/20">
+                <label class="text-[8px] text-blue-400 font-brand block mb-1 uppercase tracking-tighter">Satz ${i}</label>
+                <select onchange="syncSets(this, ${i})" class="set-select w-full bg-transparent text-[10px] text-white font-bold outline-none text-center">
+                    ${levels.map(lvl => {
+                        const lNum = parseFloat(lvl.replace('S', ''));
+                        const lKg = (weightTable[currentPiston] && weightTable[currentPiston][lNum]) ? weightTable[currentPiston][lNum] : "?";
+                        return `<option value="${lvl}" ${(lvl === valToSet) ? 'selected' : ''}>${lvl} (${lKg}kg)</option>`;
+                    }).join('')}
+                </select>
+            </div>`;
+    }
+}
+        function adjustSets(btn, d) {
+            const block = btn.closest('.exercise-block'), disp = block.querySelector('.set-count');
+            let n = Math.max(1, parseInt(disp.textContent) + d); disp.textContent = n; renderSets(block, n);
+        }
+        function syncSets(select, index) {
+            const all = Array.from(select.closest('.exercise-block').querySelectorAll('.set-select'));
+            for (let i = index; i < all.length; i++) all[i].value = select.value;
+        }
+        function updateExerciseSelect(select, filter) {
+            select.innerHTML = '<option value="">-- WÄHLEN --</option>';
+            const f = filter.toLowerCase().trim();
+            allExercises.forEach(ex => {
+                const matchName = ex.name.toLowerCase().includes(f), matchNumber = ex.id.toLowerCase() === f;
+                if (f === "" || matchName || matchNumber) {
+                    let opt = document.createElement('option'); opt.value = ex.name; opt.textContent = `${ex.id}: ${ex.name.toUpperCase()}`;
+                    select.appendChild(opt);
+                    if (matchNumber && f !== "") { select.value = ex.name; autoLoadHeight(select); }
+                }
+            });
+        }
+        function filterExerciseList(input) { updateExerciseSelect(input.nextElementSibling, input.value); }
+        function toggleExtraStyle(cb) { cb.closest('.exercise-block').classList.toggle('is-extra', cb.checked); }
+
+function updateYearFilterDropdown() {
+    const yearSelect = document.getElementById('filterYear');
+    const currentSelected = yearSelect.value;
+    
+    // Extrahiere alle Jahre aus den geladenen Logs
+    const years = allLogs.map(l => {
+        // Sicherer Zugriff auf das Jahr aus dem String "YYYY-MM-DD"
+        return l.date.split('-')[0];
+    });
+    
+    // Nur eindeutige Jahre, sortiert (neueste zuerst)
+    const uniqueYears = [...new Set(years)].sort((a, b) => b - a);
+
+    yearSelect.innerHTML = '<option value="ALL">ALLE JAHRE</option>';
+    uniqueYears.forEach(y => {
+        const opt = document.createElement('option');
+        opt.value = y;
+        opt.textContent = y;
+        if(y === currentSelected) opt.selected = true;
+        yearSelect.appendChild(opt);
+    });
+}
+
+        async function saveFullWorkout() {
+            const date = document.getElementById('sessionDate').value, blocks = document.querySelectorAll('.exercise-block'), batch = db.batch();
+            if(!date) return alert("DATUM WÄHLEN!");
+            blocks.forEach(b => {
+                const selectEl = b.querySelector('.exercise-select');
+const selectedOption = selectEl.options[selectEl.selectedIndex];
+const exDisplayName = selectedOption ? selectedOption.text : "";
+                if(exDisplayName) batch.set(db.collection('user_logs').doc(), {
+    userId: currentUser, 
+    exercise: exDisplayName, // <--- Hier speichern wir jetzt den Namen MIT Nummer
+    piston: b.querySelector('.piston-select').value,
+                    height: b.querySelector('.height-input').value || "0",
+                    sets: Array.from(b.querySelectorAll('.set-select')).map(s => s.value),
+                    isExtra: b.querySelector('.extra-check').checked, notes: b.querySelector('.notes-input').value,
+                    date: date, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            });
+            await batch.commit(); alert("WORKOUT GESPEICHERT!"); location.reload();
+        }
+
+function exportCSV() {
+            // Wir holen uns den aktuell eingestellten Filter (Name des Users oder "ALL")
+            const userSel = document.getElementById('userSelector').value;
+            const yr = document.getElementById('filterYear').value;
+            const mo = document.getElementById('filterMonth').value;
+
+            let csv = "\uFEFFDatum;Nutzer;Übung;Kolben;Höhe;Sätze;Extra;Notiz\n";
+            
+            // Wir filtern die Logs genau wie im Archiv, bevor wir sie in die CSV schreiben
+            const filteredForExport = allLogs.filter(l => {
+                const d = new Date(l.date);
+                const y = d.getFullYear().toString();
+                const m = d.getMonth().toString();
+                
+                const uMatch = (userSel === 'ALL' || l.userId === userSel);
+                const yMatch = (yr === "ALL" || y === yr);
+                const mMatch = (mo === "ALL" || m === mo);
+                
+                return uMatch && yMatch && mMatch;
+            });
+
+            filteredForExport.forEach(l => {
+                csv += `${l.date};${l.userId};${l.exercise};${l.piston};${l.height};${l.sets.join(",")};${l.isExtra?'Ja':'Nein'};${l.notes||""}\n`;
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            // Dateiname zeigt jetzt auch an, welcher User exportiert wurde
+            const fileName = userSel === 'ALL' ? 'Gesamt_Export' : `Export_${userSel}`;
+            link.download = `Eisenhornator_${fileName}_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+        }
+
+        function importCSV(input) {
+            if(!input.files[0]) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const lines = e.target.result.split('\n');
+                const batch = db.batch();
+                let count = 0;
+
+                lines.slice(1).forEach(line => {
+                    const c = line.split(';');
+                    if(c.length >= 6) {
+                        // 1. Datum korrigieren (Punkt zu Bindestrich)
+                        let rawDate = c[0].trim();
+                        if(rawDate.includes('.')) {
+                            const parts = rawDate.split('.');
+                            if(parts.length === 3) {
+                                rawDate = `${parts[2]}-${parts[1].padStart(2,'0')}-${parts[0].padStart(2,'0')}`;
+                            }
+                        }
+
+                        // 2. Sicherheits-Check für den Nutzer
+                        // Master darf importieren für wen er will, User importiert NUR für sich selbst
+                        const finalUserId = isMaster ? c[1].trim().toLowerCase() : currentUser;
+
+                        // 3. Eintrag in den Batch schreiben
+                        batch.set(db.collection('user_logs').doc(), {
+                            date: rawDate, 
+                            userId: finalUserId, 
+                            exercise: c[2].trim(), 
+                            piston: c[3].trim(), 
+                            height: c[4].trim(),
+                            sets: c[5].split(',').map(s => s.trim()), 
+                            // Erkennt "Ja", "true" oder "TRUE"
+                            isExtra: c[6] && (c[6].trim().toLowerCase() === 'ja' || c[6].trim().toLowerCase() === 'true'), 
+                            notes: c[7] ? c[7].trim() : "",
+                            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                        });
+                        count++;
+                    }
+                });
+
+                if(count > 0) { 
+                    await batch.commit(); 
+                    alert(count + " EINTRÄGE ERFOLGREICH IMPORTIERT!"); 
+                    location.reload(); 
+                } else {
+                    alert("KEINE GÜLTIGEN DATEN GEFUNDEN.");
+                }
+            };
+            reader.readAsText(input.files[0]);
+        }
+
+async function deleteFilteredRange() {
+            const yr = document.getElementById('filterYear').value;
+            const mo = document.getElementById('filterMonth').value;
+            // Wir nehmen jetzt immer den Wert aus dem Selector, 
+            // da dieser bei normalen Usern fest auf ihre ID eingestellt ist.
+            const userSel = document.getElementById('userSelector').value; 
+
+            if(!confirm("WIRKLICH ALLE GEFILTERTEN EINTRÄGE LÖSCHEN?")) return;
+            
+            const batch = db.batch(); 
+            let count = 0;
+
+            allLogs.forEach(l => {
+                const d = new Date(l.date), 
+                      y = d.getFullYear().toString(), 
+                      m = d.getMonth().toString();
+                
+                // Prüfung: Nutzer (oder ALLE), Jahr und Monat
+                const userMatch = (userSel === 'ALL' || l.userId === userSel);
+                const yearMatch = (yr === "ALL" || y === yr);
+                const monthMatch = (mo === "ALL" || m === mo);
+
+                if(userMatch && yearMatch && monthMatch) {
+                    batch.delete(db.collection('user_logs').doc(l.id)); 
+                    count++;
+                }
+            });
+
+            if(count > 0) { 
+                await batch.commit(); 
+                alert(count + " EINTRÄGE GELÖSCHT!"); 
+                allLogs = []; // Cache leeren für Neu-Laden
+                location.reload(); 
+            } else {
+                alert("KEINE EINTRÄGE ZUM LÖSCHEN GEFUNDEN.");
+            }
+        }
+
+function calculatePowerIndex(log) {
+            
+
+            const piston = log.piston || "26";
+            let totalKg = 0;
+
+            log.sets.forEach(s => {
+                // Entferne das 'S' und wandle in Zahl um (z.B. "S8.5" -> 8.5)
+                const level = parseFloat(s.replace('S', ''));
+                // Suche den kg-Wert in der Tabelle, falls nicht gefunden Standardwert
+                totalKg += weightTable[piston][level] || (level * (piston === "26" ? 4 : 2));
+            });
+
+            // Rückgabe des Durchschnittsgewichts dieser Übungseinheit in kg
+            return totalKg / log.sets.length;
+        }
+
+        function getComparison(log) {
+            const kgValue = calculatePowerIndex(log).toFixed(1);
+            const myIdx = calculatePowerIndex(log);
+            const peers = allLogs.filter(l => l.exercise === log.exercise && l.userId !== log.userId);
+            if (peers.length === 0) return { icon: '⚖️', txt: 'PIONIER' };
+            const avgIdx = peers.reduce((acc, p) => acc + calculatePowerIndex(p), 0) / peers.length;
+            if (myIdx > avgIdx * 1.05) return { icon: '🔥', txt: 'STARK' };
+            if (myIdx < avgIdx * 0.95) return { icon: '🧊', txt: 'STEIGERBAR' };
+            return { icon: '✅', txt: 'NORMAL' };
+        }
+
+async function loadHistoryArchived() {
+    const container = document.getElementById('historyArchive'), 
+          yr = document.getElementById('filterYear').value, 
+          mo = document.getElementById('filterMonth').value;
+    const searchTerm = document.getElementById('archiveSearch').value.toLowerCase();
+    
+    container.innerHTML = '<div class="text-center py-10 font-brand text-slate-700 animate-pulse">LADE DATEN...</div>';
+    
+    if (allLogs.length === 0) {
+        const snap = await db.collection('user_logs').orderBy('date', 'desc').get();
+        allLogs = snap.docs.map(doc => ({id: doc.id, ...doc.data()}));
+        // NEU: Nach dem Laden der Daten den Filter aktualisieren
+        updateYearFilterDropdown();
+    }
+
+    const userSel = document.getElementById('userSelector').value; 
+    
+    const filtered = allLogs.filter(l => {
+        const uMatch = (userSel === 'ALL' || l.userId === userSel);
+        if(!uMatch) return false;
+        if(searchTerm && !l.exercise.toLowerCase().includes(searchTerm) && !(l.notes && l.notes.toLowerCase().includes(searchTerm))) return false;
+        const d = new Date(l.date);
+        return (yr === "ALL" || d.getFullYear().toString() === yr) && (mo === "ALL" || d.getMonth().toString() === mo);
+    });
+
+    container.innerHTML = '';
+    if (filtered.length === 0) {
+        container.innerHTML = '<div class="text-center py-10 text-slate-500 font-brand border-2 border-dashed border-slate-800 rounded-3xl uppercase text-[10px]">Keine Einträge</div>';
+        return;
+    }
+
+    const days = {};
+    filtered.forEach(log => { if(!days[log.date]) days[log.date] = []; days[log.date].push(log); });
+
+    Object.keys(days).sort((a,b) => b.localeCompare(a)).forEach(date => {
+        let displayDate = new Date(date).toLocaleDateString('de-DE', {weekday:'short', day:'2-digit', month:'2-digit'});
+        let html = `<div class="mb-4">
+            <div onclick="this.classList.toggle('active')" class="day-header p-5 glass-card rounded-2xl flex justify-between items-center cursor-pointer border-blue-900/20">
+                <span class="text-sm font-brand text-white">${displayDate}</span>
+                <span class="text-[10px] font-brand text-blue-500 uppercase">${days[date].length} Übungen</span>
+            </div>
+            <div class="day-content p-4 space-y-3 bg-slate-900/30 rounded-b-2xl mt-[-10px] pt-6 border-x border-b border-blue-900/10">`;
+
+        days[date].forEach(log => {
+            const comp = getComparison(log);
+            // HIER WIRD DER KG-WERT BERECHNET
+            const avgKg = calculatePowerIndex(log).toFixed(1);
+
+            html += `
+            <div class="relative p-4 rounded-xl border ${log.isExtra ? 'is-extra' : 'border-slate-800 bg-slate-950/50'}">
+                <div class="flex justify-between items-start">
+                    <div class="flex-1">
+                        <div class="flex items-center gap-2 mb-2">
+                            <span class="text-[9px] font-brand text-blue-500">${log.userId.toUpperCase()}</span>
+                            <span class="text-[9px] bg-slate-900 px-2 py-0.5 rounded border border-slate-700 font-bold text-slate-300 uppercase">${comp.icon} ${comp.txt}</span>
+                            <span class="text-[9px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded border border-blue-500/20 font-bold tracking-tighter">${avgKg} KG Ø</span>
+                        </div>
+                        <div class="text-sm font-brand text-white italic tracking-tighter uppercase">${log.exercise}</div>
+                        <div class="flex gap-1.5 mt-3 flex-wrap">
+                           ${log.sets.map(s => {
+    const piston = log.piston || "26";
+    const level = parseFloat(s.replace('S', ''));
+    // Gewicht aus der Tabelle holen, Fallback auf "?" falls Stufe unbekannt
+    const kg = weightTable[piston] && weightTable[piston][level] ? weightTable[piston][level] : "?";
+    
+    return `<span class="bg-slate-900 text-blue-400 text-[10px] font-bold px-2 py-1 rounded border border-blue-900/20 font-brand">
+                ${s} <span class="text-[8px] text-slate-500 ml-0.5">${kg}kg</span>
+            </span>`;
+}).join('')}
+                        </div>
+                        ${log.notes ? `<div class="mt-2 text-[10px] text-slate-500 italic">"${log.notes}"</div>` : ''}
+                    </div>
+                    <div class="flex flex-col items-end gap-2">
+                        <div class="flex gap-4">
+                            <button class="text-gold" onclick="editFullEntry('${log.id}')">✎</button>
+                            <button class="text-[#d4af37]" onclick="deleteEntry('${log.id}')">🗑</button>
+                        </div>
+                        <div class="text-[10px] font-brand text-white bg-blue-900/40 px-2 py-1 rounded">P${log.piston}</div>
+                        <div class="text-[10px] font-brand text-blue-400 bg-slate-900 px-2 py-1 rounded border border-blue-900/20">📏 ${log.height || 0}cm</div>
+                    </div>
+                </div>
+            </div>`;
+        });
+        container.innerHTML += html + `</div></div>`;
+    });
+}
+async function editFullEntry(id) {
+            const log = allLogs.find(l => l.id === id);
+            if (!log) return;
+
+            // 1. Abfrage Sätze
+            const nSetsStr = prompt("Sätze (kommagetrennt, z.B. S8, S8.5, S9):", log.sets.join(','));
+            if (nSetsStr === null) return; // Abbruch
+
+            // 2. Abfrage Kolben
+            const nPiston = prompt("Kolben (26 oder 12):", log.piston || "26");
+            if (nPiston === null) return;
+
+            // 3. Abfrage Zusatzübung
+            const nExtra = confirm("Ist dies eine ZUSATZÜBUNG? (OK = Ja, Abbrechen = Nein)");
+
+            // 4. Abfrage Notiz
+            const nNot = prompt("Notiz:", log.notes || "");
+            if (nNot === null) return;
+
+            // Update in Firebase
+            try {
+                await db.collection('user_logs').doc(id).update({
+                    sets: nSetsStr.split(',').map(s => s.trim().toUpperCase()),
+                    piston: nPiston,
+                    isExtra: nExtra,
+                    notes: nNot
+                });
+                
+                alert("EINTRAG AKTUALISIERT!");
+                allLogs = []; // Cache leeren, damit Daten neu geladen werden
+                await loadHistoryArchived();
+            } catch (e) {
+                alert("Fehler beim Speichern: " + e.message);
+            }
+        }
+        async function deleteEntry(id) { if(confirm("LÖSCHEN?")) { await db.collection('user_logs').doc(id).delete(); allLogs = []; await loadHistoryArchived(); } }
+async function init() {
+    const user = localStorage.getItem('eh_user'); if(!user) return;
+    currentUser = user; 
+    isMaster = (localStorage.getItem('eh_role') === 'master');
+    
+    document.getElementById('loginOverlay').classList.add('hidden');
+    document.getElementById('appContent').classList.remove('hidden');
+    document.getElementById('roleBadge').textContent = isMaster ? `MASTER: ${currentUser}` : `USER: ${currentUser}`;
+    
+    const sel = document.getElementById('userSelector');
+    document.getElementById('masterFilter').classList.remove('hidden');
+
+    if(isMaster) {
+        const uSnap = await db.collection('users').get();
+        sel.innerHTML = '<option value="ALL">ALLE NUTZER</option>';
+        uSnap.forEach(u => sel.innerHTML += `<option value="${u.id}">${u.id.toUpperCase()}</option>`);
+        sel.disabled = false; 
+    } else {
+        sel.innerHTML = `<option value="${currentUser}">${currentUser.toUpperCase()}</option>`;
+        sel.disabled = true; 
+    }
+
+    document.getElementById('sessionDate').valueAsDate = new Date();
+    
+    // --- KRITISCHE REIHENFOLGE GEÄNDERT ---
+    
+    // 1. Zuerst Übungen laden
+    const exSnap = await db.collection('exercises').orderBy('name').get();
+    allExercises = exSnap.docs.map(d => ({ id: d.id, name: d.data().name }));
+    
+    // 2. JETZT die Historie laden und ZWINGEND warten (await)
+    // Damit ist allLogs befüllt, BEVOR der erste Block erscheint
+    await loadHistoryArchived(); 
+    
+    // 3. Erst jetzt den Block bauen (jetzt klappt der Autoload)
+    addExerciseBlock(); 
+}
+        init();
+    </script>
+</body>
+</html>
