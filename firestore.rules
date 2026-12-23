@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Die App hat eine eigene Anmeldung ohne Firebase Authentication. Die Regeln wissen
+// deshalb nicht, WER zugreift. Sie begrenzen, WAS möglich ist: keine Nutzerliste, keine
+// Klartext-Passwörter, keine selbst vergebene Master-Rolle, nur gültige Einträge.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /exercises/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /users/{name} {
+      function hashed() {
+        let d = request.resource.data;
+        return d.pwHash is string && d.pwHash.size() == 44
+          && d.pwSalt is string && d.pwIter is int && d.pwIter >= 100000
+          && !('password' in d) && !('secret' in d);
+      }
+      allow get: if true;
+      allow list, delete: if false;
+      allow create: if hashed() && request.resource.data.role == 'user';
+      allow update: if hashed()
+        && request.resource.data.get('role', '') == resource.data.get('role', '');
+    }
+
+    match /user_logs/{id} {
+      function valid() {
+        let d = request.resource.data;
+        return d.userId is string && d.userId.size() > 0 && d.userId.size() <= 60
+          && d.date is string && d.date.matches('20[0-9]{2}-[0-9]{2}-[0-9]{2}')
+          && d.exercise is string && d.exercise.size() > 0 && d.exercise.size() <= 200
+          && d.piston in ['12', '26']
+          && d.height is string && d.height.size() <= 4
+          && d.sets is list && d.sets.size() > 0 && d.sets.size() <= 12
+          && d.isExtra is bool
+          && d.notes is string && d.notes.size() <= 500;
+      }
+      allow read, delete: if true;
+      allow create: if valid();
+      allow update: if valid() && request.resource.data.userId == resource.data.userId;
+    }
+  }
+}

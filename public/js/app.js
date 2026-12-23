@@ -1,0 +1,624 @@
+import { GROUPS } from './catalog.js';
+import * as L from './logic.js';
+import * as S from './store.js';
+import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
+import { openTimer } from './timer.js';
+
+const root = document.getElementById('root');
+const app = {
+  account: null, catalog: null, logs: [], notes: new Map(), view: 'train', date: L.isoDate(),
+  blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
+  limit: 20, progressKey: null, teamRange: '30',
+};
+const DEFAULTS = { goal: 5, interval: { sets: 4, work: 50, rest: 80 }, cycleStart: null };
+const BIG5 = Object.entries(GROUPS).filter(([, g]) => g.big5);
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
+const de = (n, digits = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
+const level = (n) => `S${de(n)}`;
+const fmtDate = (iso, opts = { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) => (iso ? L.fromIso(iso).toLocaleDateString('de-DE', opts) : 'Ohne Datum');
+const shortDate = (iso) => fmtDate(iso, { day: '2-digit', month: '2-digit' });
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const me = () => app.account.name;
+const mine = () => app.logs.filter((l) => l.userId === me());
+const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
+const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
+const stateText = (state, done) => (state === 'queued' ? 'Offline gespeichert. Wird übertragen, sobald du Netz hast.' : done);
+
+function setLogs(logs) {
+  app.logs = logs.sort(L.byNewest);
+  app.notes = L.annotate(app.logs);
+}
+
+// ---------- Anmeldung ----------
+function renderLogin(mode = 'login', name = '') {
+  const T = {
+    login: { btn: 'Anmelden', act: S.login },
+    register: { title: 'Konto anlegen', btn: 'Konto anlegen', act: S.register, secret: 'Sicherheitswort (zum Zurücksetzen des Passworts)' },
+    reset: { title: 'Passwort zurücksetzen', btn: 'Neues Passwort speichern', act: S.resetPassword, secret: 'Dein Sicherheitswort' },
+  }[mode];
+  const user = h('input', { autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: name });
+  const pw = h('input', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true });
+  const secret = T.secret && h('input', { autocomplete: 'off', required: true });
+  const submit = h('button', { class: 'btn btn-primary btn-big', type: 'submit' }, T.btn);
+  const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+  root.replaceChildren(h('main', { class: 'login' },
+    h('img', { src: 'icons/emblem.png', width: 200, height: 112, alt: '' }),
+    h('div', {}, h('h1', { class: 'brand' }, 'Eisenhornator'), h('p', { class: 'muted' }, 'Dein Trainingstagebuch für das Eisenhorn')),
+    h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      busy(submit, async () => { S.session.start(await T.act(user.value, pw.value, secret?.value)); await start(); });
+    } }, T.title && h('h2', {}, T.title), field('Name', user), field(mode === 'reset' ? 'Neues Passwort' : 'Passwort', pw),
+    secret && field(T.secret, secret), submit),
+    mode === 'login'
+      ? h('div', { class: 'row between' }, button('Konto anlegen', () => renderLogin('register', user.value), 'btn-link'),
+        button('Passwort vergessen?', () => renderLogin('reset', user.value), 'btn-link'))
+      : button('Zurück zur Anmeldung', () => renderLogin('login', user.value), 'btn-link')));
+}
+
+// ---------- Rahmen ----------
+const VIEWS = {
+  train: ['Training', renderTrain], history: ['Verlauf', renderHistory], progress: ['Fortschritt', renderProgress],
+  team: ['Team', renderTeam], more: ['Mehr', renderMore],
+};
+let main;
+
+function renderShell() {
+  main = h('main', { class: 'stack' });
+  root.replaceChildren(h('div', { class: 'shell' },
+    h('header', { class: 'top' }, h('h1', { class: 'brand' }, 'Eisenhornator'),
+      h('span', { class: 'who' }, me(), app.account.isMaster && ' (Master)')), main),
+  h('nav', { class: 'nav', 'aria-label': 'Bereiche' }, Object.entries(VIEWS).map(([id, [label]]) => h('button', {
+    type: 'button', 'data-view': id, onclick: () => show(id),
+  }, icon(id), label))));
+  show(app.view);
+}
+function show(view) {
+  app.view = view;
+  document.querySelectorAll('.nav button').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  refresh();
+  scrollTo(0, 0);
+}
+const refresh = () => main.replaceChildren(...[VIEWS[app.view][1]()].flat().filter(Boolean));
+
+// ---------- Übungsauswahl ----------
+function pickExercise(onPick, startGroup = null) {
+  let group = startGroup;
+  const search = h('input', { type: 'search', placeholder: 'Nummer oder Name', 'aria-label': 'Übung suchen', oninput: () => draw() });
+  const list = h('div', { class: 'picker-list' });
+  const chips = h('div', { class: 'chips' });
+  const latest = new Map();
+  for (const l of mine()) if (l.exerciseId && !latest.has(l.exerciseId)) latest.set(l.exerciseId, l);
+  const item = (e) => {
+    const last = latest.get(e.id);
+    return h('button', { type: 'button', onclick: () => { d.close(); onPick(e); } },
+      h('span', { class: 'nr num' }, e.id), h('span', {}, e.name), h('span', { class: 'muted small num' }, last && shortDate(last.date)));
+  };
+  function draw() {
+    chips.replaceChildren(...[[null, { name: 'Alle' }], ...Object.entries(GROUPS)].map(([id, g]) => h('button', {
+      type: 'button', class: 'chip', 'aria-pressed': String(group === id), onclick: () => { group = id; draw(); },
+    }, g.name)));
+    const hits = app.catalog.search(search.value, group);
+    const recent = search.value.trim() ? [] : [...latest.keys()].map(app.catalog.get).filter((e) => !group || e.group === group).slice(0, 6);
+    list.replaceChildren(...(hits.length ? [
+      recent.length && h('h3', {}, 'Zuletzt trainiert'), ...recent.map(item),
+      recent.length && h('h3', {}, 'Alle Übungen'), ...hits.map(item),
+    ].filter(Boolean) : [h('p', { class: 'empty' }, 'Keine Übung gefunden.')]));
+    list.scrollTop = 0;
+  }
+  const d = dialog('Übung wählen', h('div', { class: 'picker' }, search, chips, list), { wide: true });
+  draw();
+}
+
+// ---------- Eingabe einer Übung (Training und Bearbeiten) ----------
+function newBlock(ex, isExtra) {
+  const s = L.suggest(mine().filter((l) => l.exerciseId === ex.id));
+  return {
+    exerciseId: ex.id, name: ex.name, piston: s?.last.piston ?? '26', height: s?.last.height ?? null,
+    levels: s ? [...s.last.levels] : Array(app.settings.interval.sets).fill(5), isExtra, notes: '',
+  };
+}
+
+function blockEditor(block, { onChange, onRemove, history }) {
+  const sets = h('div', { class: 'sets' });
+  const count = h('span', { class: 'num' });
+  const hint = h('div');
+  const pistons = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kolben' }, ['12', '26'].map((p) => h('button', {
+    type: 'button', 'data-p': p, onclick: () => { block.piston = p; draw(); onChange(); },
+  }, `P${p}`)));
+  const change = (i, d) => {
+    const v = L.clampLevel(block.levels[i] + d);
+    // Folgende Sätze ziehen mit, wie bisher
+    for (let n = i; n < block.levels.length; n++) block.levels[n] = v;
+    draw(); onChange();
+  };
+  const resize = (d) => {
+    const n = Math.min(L.MAX_SETS, Math.max(1, block.levels.length + d));
+    while (block.levels.length < n) block.levels.push(block.levels.at(-1) ?? 5);
+    block.levels.length = n;
+    draw(); onChange();
+  };
+  let cells = [];
+  function draw() {
+    if (cells.length !== block.levels.length) {
+      cells = block.levels.map((_, i) => {
+        const lv = h('strong', { class: 'num' });
+        const kg = h('span', { class: 'kg num' });
+        return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}`), lv, kg,
+          h('div', {}, button('−', () => change(i, -0.5), 'step', { 'aria-label': `Satz ${i + 1}: halbe Stufe weniger` }),
+            button('+', () => change(i, 0.5), 'step', { 'aria-label': `Satz ${i + 1}: halbe Stufe mehr` }))) };
+      });
+      sets.replaceChildren(...cells.map((c) => c.el));
+    }
+    block.levels.forEach((l, i) => {
+      const kg = L.kgFor(block.piston, l);
+      cells[i].lv.textContent = level(l);
+      cells[i].kg.textContent = kg == null ? 'Kolben fehlt' : `${de(kg, 2)} kg`;
+    });
+    count.textContent = block.levels.length;
+    pistons.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === block.piston)));
+    const s = history && L.suggest(history());
+    const show = s && s.next && s.next.join() !== block.levels.join();
+    hint.className = s ? 'hint row between' : '';
+    hint.replaceChildren(...(!s ? [] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
+      s.next && ' Diese Last hast du zweimal gehalten.'),
+    show && button(`${s.next.map(level).join(' / ')} versuchen`, () => {
+      block.levels = [...s.next]; block.piston = s.last.piston ?? block.piston; draw(); onChange();
+    })].filter(Boolean)));
+  }
+  const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
+    if (history) Object.assign(block, newBlock(ex, block.isExtra), { notes: block.notes });
+    else Object.assign(block, { exerciseId: ex.id, name: ex.name });
+    drawTitle(); cells = []; draw(); height.value = block.height ?? ''; onChange();
+  }) });
+  const drawTitle = () => title.replaceChildren(block.exerciseId ? `${block.exerciseId}: ${block.name}` : block.name || 'Übung zuordnen', h('small', {}, 'Übung ändern'));
+  const height = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 300, value: block.height ?? '', placeholder: '0', oninput: (e) => {
+    block.height = Math.min(300, Math.max(0, Math.round(Number(e.target.value)))) || null; onChange();
+  } });
+  drawTitle(); draw();
+  return h('section', { class: 'block' },
+    h('div', { class: 'block-head' }, title, onRemove && iconButton('close', 'Übung entfernen', onRemove)),
+    hint,
+    h('div', { class: 'fields' },
+      h('div', { class: 'field' }, h('span', {}, 'Kolben'), pistons),
+      h('label', { class: 'field' }, h('span', {}, 'Höhe in cm'), height),
+      h('div', { class: 'field' }, h('span', {}, 'Sätze'), h('div', { class: 'stepper' },
+        button('−', () => resize(-1), 'step', { 'aria-label': 'Ein Satz weniger' }), count, button('+', () => resize(1), 'step', { 'aria-label': 'Ein Satz mehr' })))),
+    sets,
+    h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; onChange(); } }), 'Zusatzübung'),
+      h('input', { type: 'text', 'aria-label': 'Notiz', placeholder: 'Notiz', maxlength: 500, value: block.notes, style: 'flex:1 1 200px;width:auto', oninput: (e) => { block.notes = e.target.value; onChange(); } })));
+}
+
+// ---------- Training ----------
+function addBlock(ex) {
+  app.blocks.push(newBlock(ex, app.blocks.length > 0));
+  saveDraft(); refresh();
+  main.querySelector('.block:last-of-type')?.scrollIntoView({ block: 'nearest' });
+}
+
+function weekPanel() {
+  const today = L.isoDate();
+  const start = L.weekStart(app.date);
+  const days = L.trainingDays(mine());
+  const n = Array.from({ length: 7 }, (_, i) => L.addDays(start, i));
+  const done = n.filter((d) => days.has(d)).length;
+  const goal = app.settings.goal;
+  const cycle = app.settings.cycleStart && L.cycleInfo(app.settings.cycleStart, today);
+  return h('section', { class: 'panel stack' },
+    h('div', { class: 'row between' }, h('h2', {}, done >= goal ? 'Wochenziel erreicht' : `Noch ${plural(goal - done, 'Trainingstag', 'Trainingstage')}`),
+      h('span', { class: 'muted num' }, `${done} von ${goal}`)),
+    h('div', { class: 'week' }, n.map((d) => h('div', { class: `${days.has(d) ? 'done' : ''} ${d === today ? 'today' : ''}`, 'aria-label': `${fmtDate(d)}${days.has(d) ? ', trainiert' : ''}` },
+      fmtDate(d, { weekday: 'short' }), h('i', { class: 'num' }, L.fromIso(d).getDate())))),
+    cycle && h('p', { class: 'small muted' }, cycle.due ? 'Dein 5-Wochen-Intervall ist vorbei. Zeit für ein neues Intervall unter „Mehr“.'
+      : `Intervall-Woche ${cycle.week} von ${L.CYCLE_WEEKS}, Wechsel am ${shortDate(cycle.end)}`));
+}
+
+function big5Panel() {
+  const logs = mine();
+  const today = L.isoDate();
+  const rows = BIG5.map(([id, g]) => {
+    const last = logs.find((l) => l.group === id && !l.isExtra) ?? logs.find((l) => l.group === id);
+    return { id, g, last, ago: last ? L.daysBetween(last.date, today) : Infinity };
+  });
+  const oldest = Math.max(...rows.map((r) => r.ago));
+  const next = rows.find((r) => r.ago === oldest);
+  return h('section', { class: 'panel' }, h('h2', {}, 'Die Big 5'),
+    h('div', { class: 'big5' }, rows.map((r) => h('button', { type: 'button', onclick: () => pickExercise(addBlock, r.id) },
+      h('span', {}, h('b', {}, r.g.big5), ' ', h('span', { class: 'muted small' }, r.g.name)),
+      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.ago === Infinity ? 'noch nie' : r.ago <= 0 ? 'heute' : r.ago === 1 ? 'gestern' : `vor ${r.ago} Tagen`, r === next && ', ist dran')))));
+}
+
+function renderTrain() {
+  const date = h('input', { type: 'date', value: app.date, max: L.addDays(L.isoDate(), 1), 'aria-label': 'Trainingstag', style: 'width:auto', onchange: (e) => {
+    app.date = L.parseDate(e.target.value) ?? L.isoDate(); refresh();
+  } });
+  const { interval } = app.settings;
+  const startTimer = () => {
+    const sets = app.blocks[0]?.levels.length ?? interval.sets;
+    openTimer({ ...interval, sets }, app.blocks[0]?.name ?? 'Intervall-Timer');
+  };
+  const save = button('Training speichern', () => busy(save, async () => {
+    const logs = app.blocks.map((b) => ({ ...b, userId: me(), date: app.date, notes: b.notes.trim() }));
+    const { logs: saved, state } = await S.addLogs(logs);
+    setLogs([...saved.map(enrich), ...app.logs]);
+    const records = saved.filter((l) => app.notes.get(l.id)?.record);
+    app.blocks = []; saveDraft(); refresh(); scrollTo(0, 0);
+    toast(stateText(state, records.length ? `Gespeichert. Neuer Bestwert: ${records.map((r) => r.name).join(', ')}` : 'Training gespeichert.'));
+  }), 'btn btn-primary btn-big btn-block');
+  return [
+    h('div', { class: 'row between' }, h('label', { class: 'row' }, h('span', { class: 'muted hide-s' }, 'Trainingstag'), date),
+      h('button', { type: 'button', class: 'btn row', onclick: startTimer }, icon('timer'), 'Timer')),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'stack' },
+        app.blocks.map((b) => blockEditor(b, {
+          onChange: saveDraft,
+          onRemove: () => { app.blocks = app.blocks.filter((x) => x !== b); saveDraft(); refresh(); },
+          history: () => mine().filter((l) => l.exerciseId === b.exerciseId && l.date <= app.date),
+        })),
+        h('div', { class: 'savebar' },
+          button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise(addBlock), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
+          app.blocks.length > 0 && save)),
+      h('div', { class: 'stack' }, weekPanel(), big5Panel())),
+  ];
+}
+const enrich = (l) => ({ ...l, group: app.catalog.get(l.exerciseId)?.group ?? null, key: `#${l.exerciseId}` });
+
+// ---------- Verlauf ----------
+function filteredLogs() {
+  const f = app.filter;
+  const text = f.text.trim().toLowerCase();
+  const user = app.account.isMaster ? f.user : me();
+  return app.logs.filter((l) => (user === 'ALL' || l.userId === user)
+    && (f.year === 'ALL' || l.date.slice(0, 4) === f.year)
+    && (f.month === 'ALL' || l.date.slice(5, 7) === f.month)
+    && (f.group === 'ALL' || (f.group === 'NONE' ? !l.name : l.group === f.group))
+    && (!text || l.exerciseId === text || l.name.toLowerCase().includes(text) || l.notes.toLowerCase().includes(text)));
+}
+
+const TREND = {
+  new: ['plus', 'Zum ersten Mal', ''], same: ['same', 'Gehalten', ''],
+  up: ['up', null, 'up'], down: ['down', null, 'down'],
+};
+function entryCard(l) {
+  const note = app.notes.get(l.id) ?? {};
+  const t = TREND[note.trend];
+  const avg = L.avgKg(l);
+  return h('article', { class: 'entry' },
+    h('div', { class: 'entry-head' }, h('div', {}, h('h3', {}, l.name ? L.exerciseLabel(l) : 'Übung fehlt'),
+      h('p', { class: 'small muted' }, [app.account.isMaster && l.userId, l.piston ? `P${l.piston}` : 'Kolben unbekannt', l.height && `Höhe ${l.height} cm`, l.isExtra && 'Zusatzübung'].filter(Boolean).join(', '))),
+    h('div', {}, iconButton('edit', 'Bearbeiten', () => editEntry(l)), iconButton('trash', 'Löschen', () => removeEntry(l)))),
+    !l.name && h('span', { class: 'tag warn' }, 'Beim Speichern war keine Übung gewählt. Über den Stift zuordnen.'),
+    h('div', { class: 'levels num' }, l.levels.map((s) => h('span', {}, level(s), ' ', L.kgFor(l.piston, s) != null && h('small', {}, `${de(L.kgFor(l.piston, s), 2)} kg`)))),
+    h('div', { class: 'row' }, t && h('span', { class: `tag ${t[2]}` }, icon(t[0]), t[1] ?? `${note.diff > 0 ? '+' : '−'}${de(Math.abs(note.diff))} kg`),
+      note.record && h('span', { class: 'tag record' }, 'Bestwert'), avg != null && h('span', { class: 'tag num' }, `Schnitt ${de(avg)} kg`)),
+    l.notes && h('p', { class: 'small muted' }, l.notes));
+}
+
+function editEntry(l) {
+  const block = { ...l, levels: l.levels.length ? [...l.levels] : [5], piston: l.piston };
+  const date = h('input', { type: 'date', value: l.date });
+  const save = button('Änderungen speichern', () => busy(save, async () => {
+    const day = L.parseDate(date.value);
+    if (!day) throw new S.UserError('Wähle ein gültiges Datum.');
+    if (!block.name) throw new S.UserError('Ordne zuerst eine Übung zu.');
+    if (!block.piston) throw new S.UserError('Wähle zuerst den Kolben.');
+    const next = { ...block, date: day, notes: block.notes.trim() };
+    const state = await S.updateLog(next);
+    setLogs(app.logs.map((x) => (x.id === l.id ? (next.exerciseId ? enrich(next) : next) : x)));
+    d.close(); refresh(); toast(stateText(state, 'Eintrag geändert.'));
+  }), 'btn btn-primary btn-block');
+  const d = dialog('Eintrag bearbeiten', h('div', { class: 'stack' }, h('label', { class: 'field' }, h('span', {}, 'Datum'), date),
+    blockEditor(block, { onChange() {} }), save), { wide: true });
+}
+
+async function removeEntry(l) {
+  const before = app.logs;
+  setLogs(app.logs.filter((x) => x.id !== l.id)); refresh();
+  try {
+    await S.deleteLogs([l.id]);
+    toast('Eintrag gelöscht.', { action: 'Rückgängig', onAction: async () => {
+      try { await S.restoreLog(l); setLogs([l, ...app.logs]); refresh(); } catch (e) { toast(explain(e), { error: true }); }
+    } });
+  } catch (e) { setLogs(before); refresh(); toast(explain(e), { error: true }); }
+}
+
+function copyDay(logs) {
+  app.blocks = logs.filter((l) => l.exerciseId && l.levels.length).map((l) => ({
+    exerciseId: l.exerciseId, name: l.name, piston: l.piston ?? '26', height: l.height, levels: [...l.levels], isExtra: l.isExtra, notes: '',
+  }));
+  app.date = L.isoDate(); saveDraft(); show('train');
+}
+
+const select = (label, value, options, onchange) => h('label', { class: 'field' }, h('span', {}, label),
+  h('select', { onchange: (e) => onchange(e.target.value) }, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t))));
+
+function renderHistory() {
+  const f = app.filter;
+  const years = [...new Set(app.logs.map((l) => l.date.slice(0, 4)).filter(Boolean))].sort().reverse();
+  const people = [...new Set(app.logs.map((l) => l.userId))].sort();
+  const missing = app.logs.filter((l) => !l.name && (app.account.isMaster || l.userId === me())).length;
+  const list = h('div', { class: 'stack' });
+  const set = (k) => (v) => { f[k] = v; app.limit = 20; draw(); };
+  function draw() {
+    const logs = filteredLogs();
+    const days = Map.groupBy ? Map.groupBy(logs, (l) => l.date) : logs.reduce((m, l) => m.set(l.date, [...(m.get(l.date) ?? []), l]), new Map());
+    const active = [f.year, f.month, f.group].some((v) => v !== 'ALL') || f.text.trim() || (app.account.isMaster && f.user !== 'ALL');
+    if (!logs.length) {
+      list.replaceChildren(h('div', { class: 'panel empty' }, active ? 'Kein Eintrag passt zu diesem Filter.' : 'Noch kein Training eingetragen.',
+        active ? button('Filter zurücksetzen', () => { Object.assign(f, { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' }); refresh(); })
+          : button('Training eintragen', () => show('train'), 'btn btn-primary')));
+      return;
+    }
+    const shown = [...days].slice(0, app.limit);
+    list.replaceChildren(
+      h('div', { class: 'row between' }, h('span', { class: 'muted num' }, `${plural(logs.length, 'Übung', 'Übungen')} an ${plural(days.size, 'Tag', 'Tagen')}`),
+        h('div', { class: 'row' }, button('Als CSV sichern', () => exportCsv(logs), 'btn-link'),
+          active && button('Alle angezeigten löschen', () => removeMany(logs, days.size), 'btn-link'))),
+      h('div', { class: 'grid2' }, shown.map(([date, items], i) => h('details', { class: 'panel day', open: i < 2 || f.group === 'NONE' },
+        h('summary', {}, h('b', {}, fmtDate(date)), h('span', { class: 'small muted' }, plural(items.length, 'Übung', 'Übungen'))),
+        items.slice().reverse().map(entryCard),
+        h('button', { type: 'button', class: 'btn-link row', onclick: () => copyDay(items) }, icon('repeat'), 'Heute wiederholen')))),
+      days.size > shown.length ? button('Mehr anzeigen', () => { app.limit += 20; draw(); }, 'btn btn-block') : '');
+  }
+  draw();
+  return [missing > 0 && f.group !== 'NONE' && h('div', { class: 'hint row between' }, h('span', {}, `Bei ${plural(missing, 'Eintrag', 'Einträgen')} fehlt die Übung.`),
+    button('Ansehen', () => { Object.assign(f, { user: 'ALL', year: 'ALL', month: 'ALL', group: 'NONE', text: '' }); refresh(); }, 'btn')),
+  h('section', { class: 'panel stack' },
+    h('input', { type: 'search', value: f.text, placeholder: 'Übung, Nummer oder Notiz suchen', 'aria-label': 'Verlauf durchsuchen', oninput: (e) => set('text')(e.target.value) }),
+    h('div', { class: 'fields' },
+      app.account.isMaster && select('Nutzer', f.user, [['ALL', 'Alle'], ...people.map((p) => [p, p])], set('user')),
+      select('Jahr', f.year, [['ALL', 'Alle'], ...years.map((y) => [y, y])], set('year')),
+      select('Monat', f.month, [['ALL', 'Alle'], ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])], set('month')),
+      select('Bereich', f.group, [['ALL', 'Alle'], ...Object.entries(GROUPS).map(([id, g]) => [id, g.name]), ...(missing ? [['NONE', 'Übung fehlt']] : [])], set('group')))), list];
+}
+
+async function removeMany(logs, days) {
+  const who = [...new Set(logs.map((l) => l.userId))].join(', ');
+  if (!await confirmDialog('Einträge löschen', `${plural(logs.length, 'Übung', 'Übungen')} an ${plural(days, 'Tag', 'Tagen')} von ${who} werden endgültig gelöscht. Sichere sie vorher als CSV, wenn du sie noch brauchst.`, `${plural(logs.length, 'Eintrag', 'Einträge')} löschen`)) return;
+  try {
+    const state = await S.deleteLogs(logs.map((l) => l.id));
+    const gone = new Set(logs.map((l) => l.id));
+    setLogs(app.logs.filter((l) => !gone.has(l.id))); refresh();
+    toast(stateText(state, `${plural(logs.length, 'Eintrag', 'Einträge')} gelöscht.`));
+  } catch (e) { toast(explain(e), { error: true }); }
+}
+
+function exportCsv(logs) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([L.toCsv(logs)], { type: 'text/csv;charset=utf-8' })), download: `Eisenhornator_${L.isoDate()}.csv` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function importCsv(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const bytes = await file.arrayBuffer();
+  let text;
+  // Excel speichert CSV unter Windows oft nicht als UTF-8
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
+  const r = L.readImport(text, { catalog: app.catalog, user: me(), isMaster: app.account.isMaster, existing: app.logs });
+  const go = button(`${plural(r.logs.length, 'Eintrag', 'Einträge')} importieren`, () => busy(go, async () => {
+    const { logs, state } = await S.addLogs(r.logs);
+    setLogs([...logs.map(enrich), ...app.logs]);
+    d.close(); refresh(); toast(stateText(state, `${plural(logs.length, 'Eintrag', 'Einträge')} importiert.`));
+  }), 'btn btn-primary btn-block');
+  const dates = r.logs.map((l) => l.date).sort();
+  const d = dialog('CSV importieren', h('div', { class: 'stack' },
+    h('p', {}, r.logs.length ? `${plural(r.logs.length, 'neuer Eintrag', 'neue Einträge')} vom ${fmtDate(dates[0])} bis ${fmtDate(dates.at(-1))}.` : 'In dieser Datei sind keine neuen Einträge.'),
+    r.duplicates > 0 && h('p', { class: 'muted' }, `${plural(r.duplicates, 'Eintrag ist', 'Einträge sind')} schon vorhanden und ${r.duplicates === 1 ? 'wird' : 'werden'} übersprungen.`),
+    r.errors.length > 0 && h('details', { class: 'more' }, h('summary', {}, `${plural(r.errors.length, 'Zeile passt', 'Zeilen passen')} nicht`),
+      h('ul', {}, r.errors.slice(0, 50).map((e) => h('li', { class: 'small' }, `Zeile ${e.line}: ${e.problem}`)))),
+    r.logs.length > 0 && go));
+}
+
+// ---------- Fortschritt ----------
+function plot({ points, bars, goal, unit, label }) {
+  const W = innerWidth < 600 ? 340 : 640, H = 220, X = 40, B = 24, T = 12;
+  const data = points ?? bars;
+  const values = data.map((d) => d.y);
+  let lo = 0, hi = Math.max(goal ?? 0, ...values, 1);
+  if (points) { const span = Math.max(hi - Math.min(...values), hi * 0.1); lo = Math.max(0, Math.min(...values) - span * 0.25); hi += span * 0.15; } else hi = 7;
+  const raw = (hi - lo) / 4;
+  const step = bars ? 1 : [1, 2, 5, 10, 20, 25, 50].find((s) => s >= raw) ?? 50;
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const slot = (W - X) / data.length;
+  const x = (i) => (points ? (data.length === 1 ? (W + X) / 2 : X + 10 + (i * (W - X - 20)) / (data.length - 1)) : X + slot * (i + 0.5));
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const tip = h('div', { class: 'tip', hidden: true });
+  const showTip = (i) => { tip.hidden = false; tip.textContent = data[i].tip; tip.style.left = `${Math.min(82, Math.max(18, (x(i) / W) * 100))}%`; tip.style.top = `${(y(data[i].y) / H) * 100}%`; };
+  const hide = () => { tip.hidden = true; };
+  const labelIdx = data.length <= 6 ? data.map((_, i) => i) : [0, 1, 2, 3].map((n) => Math.round((n * (data.length - 1)) / 3));
+  const text = (px, py, t, anchor) => h('text', { x: px, y: py, 'text-anchor': anchor }, t);
+  const hitW = points ? Math.max(8, (W - X) / data.length) : slot;
+  const svg = h('svg', { class: 'plot', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label },
+    ticks.map((v) => [h('line', { class: 'gridline', x1: X, x2: W, y1: y(v), y2: y(v) }), text(X - 8, y(v) + 4, de(v), 'end')]),
+    goal && h('line', { class: 'goal', x1: X, x2: W, y1: y(goal), y2: y(goal) }),
+    points && h('polyline', { class: 'series', points: data.map((d, i) => `${x(i)},${y(d.y)}`).join(' ') }),
+    points && data.map((d, i) => (data.length <= 40 || i === data.length - 1) && h('circle', { class: 'dot', cx: x(i), cy: y(d.y), r: 4.5 })),
+    bars && data.map((d, i) => {
+      if (!d.y) return null;
+      const w = Math.min(24, slot - 6), l = x(i) - w / 2, top = y(d.y), base = y(0);
+      return h('path', { class: 'bar', d: `M${l} ${base}V${top + 4}q0-4 4-4h${w - 8}q4 0 4 4V${base}z` });
+    }),
+    labelIdx.map((i) => text(x(i), H - 4, data[i].x, points && i === data.length - 1 && data.length > 1 ? 'end' : 'middle')),
+    data.map((_, i) => h('rect', { class: 'hit', x: x(i) - hitW / 2, y: 0, width: hitW, height: H, onpointerenter: () => showTip(i), onpointerdown: () => showTip(i), onpointerleave: hide })));
+  return h('div', { class: 'chart' }, h('p', { class: 'small muted' }, unit), svg, tip);
+}
+
+function renderProgress() {
+  const logs = mine();
+  if (!logs.length) return h('div', { class: 'panel empty' }, 'Hier siehst du deinen Fortschritt, sobald du ein Training eingetragen hast.', button('Training eintragen', () => show('train'), 'btn btn-primary'));
+  const today = L.isoDate();
+  const { goal } = app.settings;
+  const streak = L.weekStreak(logs, today, goal);
+  const recent = logs.filter((l) => l.date > L.addDays(today, -28) && l.date <= today);
+  const weeks = L.weeklyDays(logs, today, 12);
+
+  const groups = new Map();
+  for (const l of logs) if (l.key && L.avgKg(l) != null) groups.set(l.key, [...(groups.get(l.key) ?? []), l]);
+  const options = [...groups].map(([k, v]) => ({ k, name: L.exerciseLabel(v[0]), n: v.length })).sort((a, b) => b.n - a.n);
+  if (!groups.has(app.progressKey)) app.progressKey = options[0]?.k ?? null;
+
+  const box = h('div', { class: 'stack' });
+  function draw() {
+    const items = [...(groups.get(app.progressKey) ?? [])].reverse();
+    if (!items.length) return;
+    const best = items.reduce((a, b) => (L.maxKg(b) > L.maxKg(a) ? b : a));
+    const diff = L.avgKg(items.at(-1)) - L.avgKg(items[0]);
+    box.replaceChildren(
+      h('dl', { class: 'stats num' },
+        h('div', {}, h('dt', {}, 'Schwerster Satz'), h('dd', {}, `${de(L.maxKg(best), 2)} `, h('small', {}, `kg am ${fmtDate(best.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`))),
+        h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', {}, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg im Schnitt'))),
+        h('div', {}, h('dt', {}, 'Trainiert'), h('dd', {}, `${items.length} `, h('small', {}, 'Mal')))),
+      plot({ unit: 'Durchschnittslast je Training in kg', label: `Verlauf der Durchschnittslast, ${items.length} Trainings`,
+        points: items.map((l) => ({ x: L.daysBetween(items[0].date, items.at(-1).date) > 300 ? fmtDate(l.date, { month: '2-digit', year: 'numeric' }) : shortDate(l.date), y: L.avgKg(l), tip: `${fmtDate(l.date)}: ${de(L.avgKg(l))} kg` })) }),
+      h('details', { class: 'more' }, h('summary', {}, 'Als Tabelle'), h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'))),
+        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num' }, `${de(L.avgKg(l))} kg`))))))));
+  }
+  draw();
+  const counts = Object.entries(GROUPS).map(([id, g]) => ({ name: g.name, n: recent.filter((l) => l.group === id).length }));
+  const top = Math.max(1, ...counts.map((c) => c.n));
+  return [
+    h('section', { class: 'panel' }, h('dl', { class: 'stats num' },
+      h('div', {}, h('dt', {}, 'Serie'), h('dd', {}, `${streak} `, h('small', {}, streak === 1 ? 'Woche mit Ziel' : 'Wochen mit Ziel'))),
+      h('div', {}, h('dt', {}, 'Letzte 4 Wochen'), h('dd', {}, `${L.trainingDays(recent).size} `, h('small', {}, 'Trainingstage'))),
+      h('div', {}, h('dt', {}, 'Insgesamt'), h('dd', {}, `${L.trainingDays(logs).size} `, h('small', {}, 'Trainingstage'))))),
+    options.length > 0 && h('section', { class: 'panel stack' }, h('h2', {}, 'Fortschritt je Übung'),
+      select('Übung', app.progressKey, options.map((o) => [o.k, `${o.name} (${o.n})`]), (v) => { app.progressKey = v; draw(); }), box),
+    h('div', { class: 'grid2' },
+      h('section', { class: 'panel' }, h('h2', {}, 'Trainingstage pro Woche'),
+        plot({ goal, unit: `Letzte 12 Wochen, gestrichelt dein Ziel von ${goal}`, label: `Trainingstage der letzten 12 Wochen: ${weeks.map((w) => w.days).join(', ')}`,
+          bars: weeks.map((w) => ({ x: shortDate(w.start), y: w.days, tip: `Woche ab ${shortDate(w.start)}: ${plural(w.days, 'Tag', 'Tage')}` })) })),
+      h('section', { class: 'panel' }, h('h2', {}, 'Verteilung der letzten 4 Wochen'),
+        h('div', { class: 'meters' }, counts.map((c) => h('div', { class: 'meter' }, h('span', {}, c.name), h('div', {}, h('i', { style: `display:block;width:${(c.n / top) * 100}%` })), h('span', { class: 'num' }, c.n)))),
+        h('p', { class: 'small muted', style: 'margin-top:.75rem' }, 'Anzahl der Übungen je Bereich'))),
+  ];
+}
+
+// ---------- Team ----------
+const saveTeam = () => S.local.set('myIronTeam', app.team);
+function renderTeam() {
+  const today = L.isoDate();
+  const from = app.teamRange === 'ALL' ? '' : L.addDays(today, -Number(app.teamRange));
+  const monday = L.weekStart(today);
+  const rows = app.team.map((name) => {
+    const logs = app.logs.filter((l) => l.userId === name.toLowerCase());
+    const range = logs.filter((l) => l.date > from && l.levels.length);
+    const top = range.map(L.maxKg).filter((k) => k != null);
+    const day = logs.filter((l) => l.date === app.date).map(L.avgKg).filter((k) => k != null);
+    return {
+      name, week: L.trainingDays(logs.filter((l) => l.date >= monday)).size, days: L.trainingDays(range).size,
+      intensity: range.length ? (range.reduce((s, l) => s + L.avgLevel(l), 0) / range.length / L.MAX_LEVEL) * 100 : null,
+      best: top.length ? Math.max(...top) : null, day: day.length ? day.reduce((a, b) => a + b, 0) / day.length : null,
+    };
+  }).sort((a, b) => (b.intensity ?? -1) - (a.intensity ?? -1));
+  const input = h('input', { 'aria-label': 'Name des Mitglieds', placeholder: 'Name', autocapitalize: 'none', style: 'flex:1;width:auto', required: true });
+  const add = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Hinzufügen');
+  const share = () => window.open(`https://wa.me/?text=${encodeURIComponent(`Unser Eisenhorn-Team: ${app.team.join(', ')}\nTrag dein Training ein und vergleich dich mit uns: ${location.origin}`)}`, '_blank', 'noopener');
+  const val = (v, unit, digits = 0) => (v == null ? '–' : `${de(v, digits)} ${unit}`);
+  return [
+    h('section', { class: 'panel stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Team Power Index'),
+      h('div', { class: 'chips' }, [['30', '30 Tage'], ['ALL', 'Gesamt']].map(([v, t]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(app.teamRange === v), onclick: () => { app.teamRange = v; refresh(); } }, t)))),
+    rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Intensität'), h('th', { class: 'num' }, 'Woche'), h('th', { class: 'num' }, app.date === today ? 'Heute Ø' : `${shortDate(app.date)} Ø`), h('th', { class: 'num' }, 'Bester Satz'), h('th', {}, ''))),
+      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name)), h('td', { class: 'num' }, h('b', {}, val(r.intensity, '%'))),
+        h('td', { class: 'num' }, plural(r.week, 'Tag', 'Tage')), h('td', { class: 'num' }, val(r.day, 'kg', 1)), h('td', { class: 'num' }, val(r.best, 'kg', 1)),
+        h('td', { class: 'num' }, iconButton('close', `${r.name} aus dem Team nehmen`, () => { app.team = app.team.filter((n) => n !== r.name); saveTeam(); refresh(); })))))))
+      : h('p', { class: 'empty' }, 'Füge dich und deine Trainingspartner mit ihrem Nutzernamen hinzu.'),
+    h('p', { class: 'small muted' }, 'Intensität ist die durchschnittliche Stufe im Verhältnis zu Stufe 12. Den Kolben berücksichtigt sie nicht.')),
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Mitglied hinzufügen'),
+      h('form', { class: 'row', onsubmit: (e) => {
+        e.preventDefault();
+        busy(add, async () => {
+          const name = input.value.trim().toUpperCase();
+          if (!name) return;
+          if (app.team.includes(name)) throw new S.UserError(`${name} ist schon im Team.`);
+          if (!await S.userExists(name)) throw new S.UserError(`Es gibt kein Konto mit dem Namen ${name}.`);
+          app.team.push(name); saveTeam();
+          await loadAll(); refresh();
+        });
+      } }, input, add), app.team.length > 0 && button('Team über WhatsApp einladen', share)),
+  ];
+}
+
+// ---------- Mehr ----------
+function renderMore() {
+  const s = app.settings;
+  const number = (label, value, min, max, set) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'number', inputmode: 'numeric', min, max, value, onchange: (e) => {
+    const n = Math.min(max, Math.max(min, Math.round(Number(e.target.value)) || min));
+    e.target.value = n; set(n); saveSettings(); info();
+  } }));
+  const total = h('p', { class: 'small muted num' });
+  const info = () => { const t = L.intervalSeconds(s.interval); total.textContent = `Dauer ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} Minuten`; };
+  info();
+  const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: (e) => importCsv(e.target) });
+  return h('div', { class: 'grid2' },
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Intervall und Wochenziel'),
+      h('p', { class: 'muted small' }, 'mike5 wechselt alle fünf Wochen Sätze, Arbeits- und Pausenzeit. Trag hier dein aktuelles Intervall ein, der Timer läuft danach.'),
+      h('div', { class: 'fields' },
+        number('Sätze', s.interval.sets, 1, L.MAX_SETS, (n) => { s.interval.sets = n; }),
+        number('Arbeit in Sekunden', s.interval.work, 5, 600, (n) => { s.interval.work = n; }),
+        number('Pause in Sekunden', s.interval.rest, 0, 600, (n) => { s.interval.rest = n; })), total,
+      button('Timer starten', () => openTimer(s.interval, 'Intervall-Timer')),
+      h('div', { class: 'fields' },
+        h('label', { class: 'field' }, h('span', {}, 'Intervall begonnen am'), h('input', { type: 'date', value: s.cycleStart ?? '', onchange: (e) => { s.cycleStart = L.parseDate(e.target.value); saveSettings(); } })),
+        number('Trainingstage pro Woche', s.goal, 1, 7, (n) => { s.goal = n; })),
+      h('p', { class: 'small muted' }, 'Diese Einstellungen gelten nur auf diesem Gerät.')),
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Daten'),
+      h('p', { class: 'muted small' }, 'Der Import zeigt dir erst, was er gefunden hat. Schon vorhandene Einträge überspringt er.'),
+      h('div', { class: 'row' }, button('CSV importieren', () => file.click()), button('Meine Daten als CSV sichern', () => exportCsv(mine())), file),
+      h('details', { class: 'more' }, h('summary', {}, 'So muss die CSV aussehen'),
+        h('p', { class: 'small' }, 'Datum;Nutzer;Übung;Kolben;Höhe;Sätze;Extra;Notiz'),
+        h('p', { class: 'small muted' }, '01.01.2026;max;29;26;0;S9.5,S9,S9;Nein;gut gelaufen'),
+        h('p', { class: 'small muted' }, 'Für die Übung reicht die Nummer.'))),
+    h('section', { class: 'panel help' }, h('h2', {}, 'So liest du die Werte'), h('dl', {},
+      h('div', {}, h('dt', {}, 'Schnitt'), h('dd', {}, 'Durchschnittliche Last aller Sätze einer Übung, berechnet aus Kolben und Stufe.')),
+      h('div', {}, h('dt', {}, '+ oder − kg'), h('dd', {}, 'Vergleich mit deinem vorherigen Training derselben Übung. Unter 0,2 kg Unterschied steht „Gehalten“.')),
+      h('div', {}, h('dt', {}, 'Bestwert'), h('dd', {}, 'Dein schwerster Satz in dieser Übung bis zu diesem Tag.')),
+      h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. „Ist dran“ steht bei dem Bereich, der am längsten Pause hatte.'))),
+    h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: 'https://mike5.eisenhorn.com/', target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Konto'), h('p', { class: 'muted' }, `Angemeldet als ${me()}${app.account.isMaster ? ' (Master)' : ''}`),
+      h('div', { class: 'row' }, button('Abmelden', () => { S.session.end(); location.reload(); }), h('a', { class: 'btn', href: 'https://paypal.me/zauberflo', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Projekt unterstützen')),
+      h('p', { class: 'small muted' }, '© 2026 ', h('a', { href: 'mailto:zauberflo@gmail.com' }, 'Florian Gabriel'))));
+}
+
+// ---------- Start ----------
+async function loadAll() {
+  setLogs(await S.loadLogs({ isMaster: app.account.isMaster, names: [me(), ...app.team], catalog: app.catalog }));
+}
+
+async function start() {
+  const name = S.session.user;
+  if (!name) { renderLogin(); return; }
+  try {
+    const [account, catalog] = await Promise.all([S.loadAccount(name), S.loadCatalog()]);
+    if (!account) { S.session.end(); renderLogin(); toast('Dieses Konto gibt es nicht. Melde dich neu an.', { error: true }); return; }
+    app.account = account;
+    app.catalog = catalog;
+    app.settings = { ...DEFAULTS, ...S.local.get(`eh_settings_${name}`, {}) };
+    app.settings.interval = { ...DEFAULTS.interval, ...app.settings.interval };
+    app.team = S.local.get('myIronTeam', []).map(String);
+    app.blocks = S.local.get(`eh_draft_${name}`, null)?.blocks ?? [];
+    await loadAll();
+    document.getElementById('toasts').replaceChildren();
+    renderShell();
+  } catch (e) {
+    root.replaceChildren(h('div', { class: 'empty', style: 'padding-top:30vh' }, explain(e), button('Erneut versuchen', () => location.reload(), 'btn btn-primary'),
+      button('Abmelden', () => { S.session.end(); location.reload(); }, 'btn-link')));
+  }
+}
+
+start();
+// Bleibt die App über Mitternacht offen, springt der Trainingstag auf heute
+let openedOn = L.isoDate();
+document.addEventListener('visibilitychange', () => {
+  const now = L.isoDate();
+  if (document.visibilityState !== 'visible' || now === openedOn) return;
+  if (app.date === openedOn) app.date = now;
+  openedOn = now;
+  if (main && app.view === 'train') refresh();
+});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || new URLSearchParams(location.search).has('sw'))) navigator.serviceWorker.register('sw.js');

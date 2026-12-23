@@ -1,3 +1,11 @@
+# Zugangsdaten niemals committen
 serviceAccountKey.json
 *.json
+!firebase.json
+!firestore.indexes.json
+!package.json
 *.csv
+.firebase/
+node_modules/
+__pycache__/
+*-debug.log

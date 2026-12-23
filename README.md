@@ -1,0 +1,40 @@
+# Eisenhornator
+
+Trainingstagebuch für das Training am Eisenhorn, angelehnt an das mike5-Konzept: eine Grundübung pro Tag, fünf Trainingstage pro Woche, Intervallwechsel alle fünf Wochen. Privates Projekt, nicht von Eisenhorn.
+
+Live: https://eisenhornator.web.app
+
+## Aufbau
+
+| Pfad | Inhalt |
+| --- | --- |
+| `public/` | Die App. Kein Build-Schritt, wird unverändert ausgeliefert |
+| `public/js/catalog.js` | Übungen mit Nummer, Name und Bereich |
+| `public/js/logic.js` | Kilo-Tabelle, Vergleich, Vorschläge, Auswertung, CSV |
+| `public/js/store.js` | Firestore, Anmeldung, Einstellungen |
+| `public/js/app.js` | Oberfläche |
+| `firestore.rules` | Zugriffsregeln der Datenbank |
+| `tools/excel_zu_csv.py` | Wandelt das Excel-Tagebuch in eine importierbare CSV um |
+| `archiv/` | Alte Stände und Import-Skripte. Achtung: `import_logs.py` löscht zuerst alle Einträge aller Nutzer |
+
+## Testen
+
+```bash
+npm test
+```
+
+## Veröffentlichen
+
+```bash
+firebase deploy --only hosting,firestore:rules
+```
+
+Beides gehört zusammen: Die Regeln lassen nur noch gehashte Passwörter zu, die alte App-Version kann damit keine Konten mehr anlegen.
+
+## Master-Konto
+
+In der Firebase-Konsole unter Firestore, `users`, dein Nutzername: Feld `role` auf `master` setzen. Aus der App heraus geht das absichtlich nicht.
+
+## Bekannte Grenze
+
+Die App prüft Passwörter selbst im Browser. Die Datenbank weiß deshalb nicht, wer zugreift: Wer die Schnittstelle kennt, kann Trainingseinträge lesen, ändern und löschen und Passwort-Hashes einzelner Konten abrufen oder überschreiben. Abhilfe schafft nur der Umstieg auf Firebase Authentication.
