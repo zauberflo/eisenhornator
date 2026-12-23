@@ -137,7 +137,7 @@ function newBlock(ex, isExtra) {
   const s = L.suggest(all, step());
   return {
     exerciseId: ex.id, name: ex.name, piston: s?.last.piston ?? '26', height: s?.last.height ?? null,
-    levels: isExtra && s ? [...s.last.levels] : L.resizeLevels(s?.last.levels ?? [], sets), isExtra, notes: '',
+    levels: isExtra && s ? [...s.last.levels] : L.resizeLevels(s?.last.levels ?? [], sets), isExtra, notes: '', touched: false,
   };
 }
 
@@ -146,9 +146,24 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const count = h('span', { class: 'num' });
   const hint = h('div');
   const pistons = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kolben' }, ['12', '26'].map((p) => h('button', {
-    type: 'button', 'data-p': p, onclick: () => { block.piston = p; draw(); onChange(); },
+    type: 'button', 'data-p': p, onclick: () => { switchPiston(p); draw(); onChange(); },
   }, `P${p}`)));
+  // P12 und P26 haben eigene Stufen: beim Wechsel die zuletzt mit diesem Kolben benutzten
+  // laden. Was hier schon eingestellt war, kommt beim Zurückwechseln wieder.
+  const lastWith = (p) => history?.().find((l) => l.piston === p && l.levels.length);
+  const kept = {};
+  const switchPiston = (p) => {
+    if (p === block.piston) return;
+    if (history) {
+      kept[block.piston] = { levels: [...block.levels], touched: block.touched };
+      const from = kept[p]?.levels ?? lastWith(p)?.levels;
+      if (from) { block.levels = L.resizeLevels(from, block.levels.length); block.touched = kept[p]?.touched ?? false; }
+    }
+    block.piston = p;
+    block.adjusted = true;
+  };
   const change = (i, dir) => {
+    block.touched = true;
     const v = L.stepLevel(block.levels[i], dir, step());
     // Folgende Sätze ziehen mit, wie bisher
     for (let n = i; n < block.levels.length; n++) block.levels[n] = v;
@@ -156,8 +171,9 @@ function blockEditor(block, { onChange, onRemove, history }) {
   };
   const resize = (d) => {
     const n = Math.min(L.MAX_SETS, Math.max(1, block.levels.length + d));
-    while (block.levels.length < n) block.levels.push(block.levels.at(-1) ?? 5);
-    block.levels.length = n;
+    const last = !block.touched && lastWith(block.piston);
+    block.levels = L.resizeLevels(last ? last.levels : block.levels, n);
+    block.adjusted = true;
     draw(); onChange();
   };
   let cells = [];
@@ -179,7 +195,9 @@ function blockEditor(block, { onChange, onRemove, history }) {
     });
     count.textContent = block.levels.length;
     pistons.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === block.piston)));
-    const logs = history?.() ?? [];
+    const all = history?.() ?? [];
+    const own = all.filter((l) => l.piston === block.piston);
+    const logs = own.length ? own : all;
     const n = block.levels.length;
     const s = L.suggest(logs, step());
     const next = s?.next && L.resizeLevels(s.next, n);
@@ -191,7 +209,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
       same && ` Mit ${n} ${n === 1 ? 'Satz' : 'Sätzen'} am ${shortDate(same.date)}: ${same.levels.map(level).join(' / ')}${same.piston ? ` mit P${same.piston}` : ''}.`,
       next && ' Diese Last hast du zweimal gehalten.'),
     show && button(`${next.map(level).join(' / ')} versuchen`, () => {
-      block.levels = [...next]; block.piston = s.last.piston ?? block.piston; draw(); onChange();
+      block.levels = [...next]; block.touched = true; block.piston = s.last.piston ?? block.piston; draw(); onChange();
     })].filter(Boolean)));
   }
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
@@ -203,7 +221,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const guide = h('div');
   const drawGuide = () => guide.replaceChildren(guideLink(app.catalog.get(block.exerciseId), 'Ausführung ansehen') || '');
   const height = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 300, value: block.height ?? '', placeholder: '0', oninput: (e) => {
-    block.height = Math.min(300, Math.max(0, Math.round(Number(e.target.value)))) || null; onChange();
+    block.height = Math.min(300, Math.max(0, Math.round(Number(e.target.value)))) || null; block.touched = true; onChange();
   } });
   drawTitle(); drawGuide(); draw();
   return h('section', { class: 'block' },
@@ -782,6 +800,11 @@ async function start() {
     setTeam(S.local.get('myIronTeam', []).map(String));
     app.blocks = S.local.get(`eh_draft_${name}`, null)?.blocks ?? [];
     await loadAll();
+    // Entwurf: Übungen, an denen noch nichts verstellt wurde, bekommen die Werte von zuletzt
+    app.blocks = app.blocks.map((b) => {
+      const ex = b.touched === false && !b.adjusted && app.catalog.get(b.exerciseId);
+      return ex ? { ...newBlock(ex, b.isExtra), notes: b.notes } : b;
+    });
     // Wer schon halbe Stufen eingetragen hat, besitzt ein neueres Gerät
     app.settings.half ??= L.usesHalfSteps(mine());
     document.getElementById('toasts').replaceChildren();
