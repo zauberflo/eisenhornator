@@ -18,6 +18,17 @@ export const clampLevel = (n) => Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, Math.ro
 export const stepLevel = (l, dir, step) => clampLevel(dir > 0 ? (Math.floor(l / step) + 1) * step : (Math.ceil(l / step) - 1) * step);
 export const usesHalfSteps = (logs) => logs.some((l) => l.levels.some((n) => n % 1));
 
+// Stufe am anderen Kolben, deren Last am nächsten liegt. Im Zweifel die leichtere.
+export function convertLevel(level, from, to, step = 0.5) {
+  const kg = kgFor(from, level);
+  if (kg == null) return level;
+  let best = null;
+  for (let l = 1; l <= MAX_LEVEL; l += step) {
+    const d = Math.abs((kgFor(to, l) ?? Infinity) - kg);
+    if (!best || d < best.d - 1e-9) best = { l, d };
+  }
+  return best.l;
+}
 export const resizeLevels = (levels, n) => Array.from({ length: n }, (_, i) => levels[i] ?? levels.at(-1) ?? 5);
 
 // ---------- Datum (immer lokale Zeit, Format JJJJ-MM-TT) ----------

@@ -155,9 +155,13 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const switchPiston = (p) => {
     if (p === block.piston) return;
     if (history) {
-      kept[block.piston] = { levels: [...block.levels], touched: block.touched };
-      const from = kept[p]?.levels ?? lastWith(p)?.levels;
-      if (from) { block.levels = L.resizeLevels(from, block.levels.length); block.touched = kept[p]?.touched ?? false; }
+      kept[block.piston] = { levels: [...block.levels], height: block.height, touched: block.touched };
+      const from = kept[p] ?? lastWith(p);
+      if (from) {
+        block.levels = L.resizeLevels(from.levels, block.levels.length);
+        block.height = from.height; height.value = block.height ?? '';
+        block.touched = from.touched ?? false;
+      } else block.levels = block.levels.map((l) => L.convertLevel(l, block.piston, p, step())); // noch nie benutzt: ähnliche Last
     }
     block.piston = p;
     block.adjusted = true;
@@ -200,12 +204,13 @@ function blockEditor(block, { onChange, onRemove, history }) {
     const logs = own.length ? own : all;
     const n = block.levels.length;
     const s = L.suggest(logs, step());
-    const next = s?.next && L.resizeLevels(s.next, n);
+    const next = own.length > 0 && s?.next && L.resizeLevels(s.next, n);
     const show = next && next.join() !== block.levels.join();
     // Bei anderer Satzzahl hilft zusätzlich das letzte Training mit gleich vielen Sätzen
     const same = s && s.last.levels.length !== n && logs.find((l) => l.levels.length === n);
     hint.className = history ? 'hint row between' : '';
     hint.replaceChildren(...(!history ? [] : !s ? [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
+      !own.length && ` Mit P${block.piston} noch nie, deshalb Stufen mit ähnlicher Last.`,
       same && ` Mit ${n} ${n === 1 ? 'Satz' : 'Sätzen'} am ${shortDate(same.date)}: ${same.levels.map(level).join(' / ')}${same.piston ? ` mit P${same.piston}` : ''}.`,
       next && ' Diese Last hast du zweimal gehalten.'),
     show && button(`${next.map(level).join(' / ')} versuchen`, () => {

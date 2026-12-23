@@ -89,6 +89,15 @@ test('Team-Code: Code, Schreibweise und Link', () => {
   for (const x of ['', null, 'ABCD234', 'ABCD-2340', '../users']) assert.equal(L.parseTeamCode(x), null);
   assert.equal(L.parseTeamCode(L.showTeamCode('ABCD2345')), 'ABCD2345');
 });
+test('Kolbenwechsel: Stufe mit ähnlicher Last', () => {
+  assert.equal(L.convertLevel(8, '12', '12'), 8);
+  for (const [l, a, b] of [[8, '12', '26'], [4, '26', '12'], [1, '26', '12'], [12, '26', '12']]) {
+    const x = L.convertLevel(l, a, b, 1);
+    assert.ok(Number.isInteger(x) && x >= 1 && x <= 12);
+    const d = (n) => Math.abs(L.kgFor(b, n) - L.kgFor(a, l));
+    for (let n = 1; n <= 12; n++) assert.ok(d(x) <= d(n) + 1e-9);
+  }
+});
 test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(isoWeek('2024-12-30'), { year: 2025, week: 1 });
   assert.deepEqual(isoWeek('2027-01-01'), { year: 2026, week: 53 });
