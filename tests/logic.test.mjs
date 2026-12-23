@@ -9,8 +9,10 @@ const log = (o) => L.normalizeLog({ id: String(Math.random()), userId: 'a', pist
 
 test('Katalog: eindeutige Nummern, gültige Bereiche', () => {
   assert.equal(new Set(EXERCISES.map((e) => e.id)).size, EXERCISES.length);
-  assert.equal(EXERCISES.length, 128);
+  assert.equal(EXERCISES.length, 161);
   for (const e of EXERCISES) assert.ok(GROUPS[e.group], e.id);
+  assert.deepEqual(EXERCISES.filter((e) => !e.page).map((e) => e.id), ['55']);
+  assert.equal(new Set(EXERCISES.map((e) => e.page)).size, EXERCISES.length);
 });
 test('Gleichnamige Übungen bleiben über die Nummer getrennt', () => {
   assert.equal(cat.resolve('91: TRIZEPSÜBUNG MIT GRIFFBAND EINARMIG').id, '91');

@@ -1,4 +1,4 @@
-import { GROUPS } from './catalog.js';
+import { GROUPS, MIKE5_URL, pageUrl } from './catalog.js';
 import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
@@ -89,6 +89,11 @@ function show(view) {
 }
 const refresh = () => main.replaceChildren(...[VIEWS[app.view][1]()].flat().filter(Boolean));
 
+// Führt zur öffentlichen Seite von Eisenhorn mit bewegter Darstellung und Beschreibung
+const guideLink = (ex, text) => pageUrl(ex) && h('a', {
+  href: pageUrl(ex), target: '_blank', rel: 'noopener', class: text ? 'guide' : 'icon-btn', 'aria-label': `Ausführung ansehen: ${ex.name}`, title: 'Ausführung ansehen',
+}, icon('play'), text);
+
 // ---------- Übungsauswahl ----------
 function pickExercise(onPick, startGroup = null) {
   let group = startGroup;
@@ -99,8 +104,8 @@ function pickExercise(onPick, startGroup = null) {
   for (const l of mine()) if (l.exerciseId && !latest.has(l.exerciseId)) latest.set(l.exerciseId, l);
   const item = (e) => {
     const last = latest.get(e.id);
-    return h('button', { type: 'button', onclick: () => { d.close(); onPick(e); } },
-      h('span', { class: 'nr num' }, e.id), h('span', {}, e.name), h('span', { class: 'muted small num' }, last && shortDate(last.date)));
+    return h('div', { class: 'pick-row' }, h('button', { type: 'button', onclick: () => { d.close(); onPick(e); } },
+      h('span', { class: 'nr num' }, e.id), h('span', {}, e.name), h('span', { class: 'muted small num' }, last && shortDate(last.date))), guideLink(e));
   };
   function draw() {
     chips.replaceChildren(...[[null, { name: 'Alle' }], ...Object.entries(GROUPS)].map(([id, g]) => h('button', {
@@ -179,16 +184,18 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
     if (history) Object.assign(block, newBlock(ex, block.isExtra), { notes: block.notes });
     else Object.assign(block, { exerciseId: ex.id, name: ex.name });
-    drawTitle(); cells = []; draw(); height.value = block.height ?? ''; onChange();
+    drawTitle(); drawGuide(); cells = []; draw(); height.value = block.height ?? ''; onChange();
   }) });
   const drawTitle = () => title.replaceChildren(block.exerciseId ? `${block.exerciseId}: ${block.name}` : block.name || 'Übung zuordnen', h('small', {}, 'Übung ändern'));
+  const guide = h('div');
+  const drawGuide = () => guide.replaceChildren(guideLink(app.catalog.get(block.exerciseId), 'Ausführung ansehen') || '');
   const height = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 300, value: block.height ?? '', placeholder: '0', oninput: (e) => {
     block.height = Math.min(300, Math.max(0, Math.round(Number(e.target.value)))) || null; onChange();
   } });
-  drawTitle(); draw();
+  drawTitle(); drawGuide(); draw();
   return h('section', { class: 'block' },
     h('div', { class: 'block-head' }, title, onRemove && iconButton('close', 'Übung entfernen', onRemove)),
-    hint,
+    guide, hint,
     h('div', { class: 'fields' },
       h('div', { class: 'field' }, h('span', {}, 'Kolben'), pistons),
       h('label', { class: 'field' }, h('span', {}, 'Höhe in cm'), height),
@@ -235,11 +242,12 @@ function planPanel() {
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
     h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times)
       : button('Zeiten eintragen', () => askTimes(sets, refresh), 'btn-link inline')),
-    h('div', { class: 'big5' }, rows.map((r) => h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
+    h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
-      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')))),
-    h('p', { class: 'small muted', style: 'margin-top:.6rem' }, `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen.`));
+      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
+    h('p', { class: 'small muted', style: 'margin-top:.6rem' }, `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen.`),
+    h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
 }
 
 // Fragt Arbeits- und Pausenzeit für eine Satzzahl einmal ab und merkt sie sich.
@@ -614,7 +622,7 @@ function renderMore() {
       h('div', {}, h('dt', {}, '+ oder − kg'), h('dd', {}, 'Vergleich mit deinem vorherigen Training derselben Übung. Unter 0,2 kg Unterschied steht „Gehalten“.')),
       h('div', {}, h('dt', {}, 'Bestwert'), h('dd', {}, 'Dein schwerster Satz in dieser Übung bis zu diesem Tag.')),
       h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. Satzzahl und Übungen wechseln alle fünf Kalenderwochen. Die App leitet den Plan aus Trainingstagebüchern der letzten Jahre ab. Weicht mike5 davon ab, gilt mike5.'))),
-    h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: 'https://mike5.eisenhorn.com/', target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),
+    h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Konto'), h('p', { class: 'muted' }, `Angemeldet als ${me()}${app.account.isMaster ? ' (Master)' : ''}`),
       h('div', { class: 'row' }, button('Abmelden', () => { S.session.end(); location.reload(); }), h('a', { class: 'btn', href: 'https://paypal.me/zauberflo', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Projekt unterstützen')),
       h('p', { class: 'small muted' }, '© 2026 ', h('a', { href: 'mailto:zauberflo@gmail.com' }, 'Florian Gabriel'))));

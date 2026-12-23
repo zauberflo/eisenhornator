@@ -92,6 +92,11 @@ input[type=checkbox] { width: 1.25rem; height: 1.25rem; accent-color: var(--gold
 .week .today i { border: 2px solid var(--gold); }
 .big5 { display: grid; }
 .big5 button { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 48px; padding: .4rem 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
+.big5-row, .pick-row { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.big5-row:first-child { border-top: 0; }
+.big5 .big5-row button, .picker-list .pick-row button { flex: 1; min-width: 0; border-top: 0; }
+.guide { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; font-weight: 600; text-decoration: none; }
+.pick-row .icon-btn { margin-right: .4rem; }
 .big5 .grow { flex: 1; min-width: 0; } .big5 .day-name { width: 1.6rem; }
 .btn-link.inline { min-height: 0; padding: 0; }
 .big5 button:first-child { border-top: 0; }
