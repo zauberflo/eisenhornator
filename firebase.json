@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "eisenhornator",
     "public": "public",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "headers": [
