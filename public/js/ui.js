@@ -58,12 +58,12 @@ export function dialog(title, content, { wide = false, onclose } = {}) {
   return { el, close };
 }
 
-export function confirmDialog(title, text, yes) {
+export function confirmDialog(title, text, yes, cls = 'btn btn-danger') {
   return new Promise((resolve) => {
     let ok = false;
     const d = dialog(title, [h('p', {}, text), h('div', { class: 'row end' },
       button('Abbrechen', () => d.close(), 'btn'),
-      button(yes, () => { ok = true; d.close(); }, 'btn btn-danger'))], { onclose: () => resolve(ok) });
+      button(yes, () => { ok = true; d.close(); }, cls))], { onclose: () => resolve(ok) });
   });
 }
 

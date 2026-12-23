@@ -1,6 +1,6 @@
 // Datenzugriff: Firestore, Anmeldung und lokale Einstellungen.
 /* global firebase */
-import { normalizeLog, createCatalog, exerciseLabel, byNewest, validTimes } from './logic.js';
+import { normalizeLog, createCatalog, exerciseLabel, byNewest, validTimes, CODE_CHARS } from './logic.js';
 
 firebase.initializeApp({
   apiKey: 'AIzaSyBR8eJNNC-iEOpmRzvfz4yiOTLxKl5BqtU',
@@ -17,6 +17,7 @@ if (emulator) db.useEmulator('127.0.0.1', Number(emulator));
 const ready = db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
 
 const users = db.collection('users');
+const teams = db.collection('teams');
 const logsRef = db.collection('user_logs');
 const { FieldValue } = firebase.firestore;
 
@@ -112,11 +113,60 @@ export async function loadAccount(name) {
   const doc = await fetchUser(name);
   if (!doc.exists) return null;
   upgrade(name, doc.data()).catch(() => {});
-  return { name, isMaster: doc.data().role === 'master' };
+  return { name, isMaster: doc.data().role === 'master', teamCode: doc.data().team ?? null };
 }
 
 export async function userExists(rawName) {
   return (await fetchUser(cleanName(rawName))).exists;
+}
+
+// ---------- Team ----------
+// Ein Team ist ein Dokument mit Mitgliederliste. Wer den Code kennt, kann beitreten. Eine
+// Liste aller Teams gibt es nicht. Transaktionen, damit nichts halb gespeichert bleibt.
+export async function loadTeam(code) {
+  await ready;
+  const doc = await teams.doc(code).get();
+  return doc.exists ? doc.data().members.map(String) : null;
+}
+const MAX_TEAM = 30;
+const checkSize = (members) => { if (members.length > MAX_TEAM) throw new UserError(`Ein Team kann höchstens ${MAX_TEAM} Mitglieder haben.`); return members; };
+
+export async function createTeam(name, members) {
+  await ready;
+  const code = Array.from(crypto.getRandomValues(new Uint32Array(8)), (n) => CODE_CHARS[n % CODE_CHARS.length]).join('');
+  await db.runTransaction(async (t) => {
+    if ((await t.get(teams.doc(code))).exists) throw new UserError('Versuch es bitte noch einmal.');
+    t.set(teams.doc(code), { members: checkSize([...new Set([name, ...members])]), created: new Date().toISOString() });
+    t.update(users.doc(name), { team: code });
+  });
+  return code;
+}
+export async function joinTeam(code, name, oldCode) {
+  await ready;
+  return db.runTransaction(async (t) => {
+    const doc = await t.get(teams.doc(code));
+    const old = oldCode && oldCode !== code ? await t.get(teams.doc(oldCode)) : null;
+    if (!doc.exists) throw new UserError('Dieses Team gibt es nicht. Prüfe den Code.');
+    const members = checkSize([...new Set([...doc.data().members, name])]);
+    t.update(teams.doc(code), { members });
+    if (old?.exists) t.update(teams.doc(oldCode), { members: old.data().members.filter((m) => m !== name) });
+    t.update(users.doc(name), { team: code });
+    return members;
+  });
+}
+export async function changeTeam(code, change) {
+  await ready;
+  return db.runTransaction(async (t) => {
+    const doc = await t.get(teams.doc(code));
+    if (!doc.exists) throw new UserError('Dieses Team gibt es nicht mehr.');
+    const members = checkSize(change(doc.data().members));
+    t.update(teams.doc(code), { members });
+    return members;
+  });
+}
+export async function leaveTeam(code, name) {
+  await changeTeam(code, (m) => m.filter((x) => x !== name));
+  await users.doc(name).update({ team: FieldValue.delete() });
 }
 
 // ---------- Übungen und Einträge ----------

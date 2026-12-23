@@ -115,6 +115,15 @@ export function normalizeLog(raw, catalog) {
   };
 }
 
+// Team-Code: 8 Zeichen ohne verwechselbare (0/O, 1/I/L). Nimmt auch einen ganzen Link an.
+export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function parseTeamCode(raw) {
+  const text = String(raw ?? '');
+  const code = (text.match(/[?&]team=([^&#\s]+)/)?.[1] ?? text).toUpperCase().replace(/[\s-]/g, '');
+  return code.length === 8 && [...code].every((c) => CODE_CHARS.includes(c)) ? code : null;
+}
+export const showTeamCode = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+
 export const byNewest = (a, b) => b.date.localeCompare(a.date) || b.created - a.created;
 
 const mean = (a) => (a.length ? a.reduce((s, n) => s + n, 0) / a.length : null);

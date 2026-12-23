@@ -16,13 +16,27 @@ service cloud.firestore {
         let d = request.resource.data;
         return d.pwHash is string && d.pwHash.size() == 44
           && d.pwSalt is string && d.pwIter is int && d.pwIter >= 100000
-          && !('password' in d) && !('secret' in d);
+          && !('password' in d) && !('secret' in d)
+          && d.get('team', '') is string && d.get('team', '').size() <= 8;
       }
       allow get: if true;
       allow list, delete: if false;
       allow create: if hashed() && request.resource.data.role == 'user';
       allow update: if hashed()
         && request.resource.data.get('role', '') == resource.data.get('role', '');
+    }
+
+    // Wer den Code kennt, darf lesen und beitreten. Auflisten geht nicht.
+    match /teams/{code} {
+      function team() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['members', 'created'])
+          && d.members is list && d.members.size() <= 30 && d.created is string && d.created.size() <= 30;
+      }
+      allow get: if true;
+      allow list, delete: if false;
+      allow create: if code.matches('[A-Z2-9]{8}') && team();
+      allow update: if team() && request.resource.data.created == resource.data.created;
     }
 
     match /user_logs/{id} {

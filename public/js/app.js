@@ -9,7 +9,7 @@ const root = document.getElementById('root');
 const app = {
   account: null, catalog: null, logs: [], notes: new Map(), view: 'train', date: L.isoDate(),
   blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
-  limit: 20, progressKey: null, progressMode: 'kg', teamRange: '30',
+  limit: 20, progressKey: null, progressMode: 'kg', teamRange: '30', teamCode: null,
 };
 const DEFAULTS = { goal: 5, mode: 'plan', interval: { sets: 4, work: 50, rest: 80 }, times: {}, half: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -57,6 +57,7 @@ function renderLogin(mode = 'login', name = '') {
   root.replaceChildren(h('main', { class: 'login' },
     h('img', { src: 'icons/emblem.png', width: 200, height: 112, alt: '' }),
     h('div', {}, h('h1', { class: 'brand' }, 'Eisenhornator'), h('p', { class: 'muted' }, 'Dein Trainingstagebuch für das Eisenhorn')),
+    S.local.get(INVITE, null) && h('p', { class: 'hint' }, `Du bist in ein Eisenhorn-Team eingeladen. Melde dich an oder leg ein Konto an. Hast du die App schon auf dem Home-Bildschirm? Dann gib dort unter „Team“ den Code ${L.showTeamCode(S.local.get(INVITE))} ein.`),
     h('form', { onsubmit: (e) => {
       e.preventDefault();
       busy(submit, async () => { S.session.start(await T.act(user.value, pw.value, secret?.value)); await start(); });
@@ -90,6 +91,7 @@ function show(view) {
   document.querySelectorAll('.nav button').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   refresh();
   scrollTo(0, 0);
+  if (view === 'team') syncTeam().catch(() => {});
 }
 const refresh = () => main.replaceChildren(...[VIEWS[app.view][1]()].flat().filter(Boolean));
 
@@ -552,13 +554,13 @@ function renderProgress() {
 }
 
 // ---------- Team ----------
-const saveTeam = () => S.local.set('myIronTeam', app.team);
 function renderTeam() {
   const today = L.isoDate();
   const from = app.teamRange === 'ALL' ? '' : L.addDays(today, -Number(app.teamRange));
   const monday = L.weekStart(today);
-  const rows = app.team.map((name) => {
-    const logs = app.logs.filter((l) => l.userId === name.toLowerCase());
+  const inviteBtn = button('Einladen', () => busy(inviteBtn, async () => { await ensureTeam(); openInvite(); }), 'btn btn-primary btn-big btn-block');
+  const rows = [me(), ...app.team].map((name) => {
+    const logs = app.logs.filter((l) => l.userId === name);
     const range = logs.filter((l) => l.date > from && l.levels.length);
     const top = range.map(L.maxKg).filter((k) => k != null);
     const base = range.filter((l) => !l.isExtra && L.avgKg(l) != null);
@@ -572,34 +574,144 @@ function renderTeam() {
     };
   }).sort((a, b) => (b.power ?? -1) - (a.power ?? -1));
   const open = rows.reduce((s, r) => s + r.base - r.known, 0);
-  const input = h('input', { 'aria-label': 'Name des Mitglieds', placeholder: 'Name', autocapitalize: 'none', style: 'flex:1;width:auto', required: true });
-  const add = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Hinzufügen');
-  const share = () => window.open(`https://wa.me/?text=${encodeURIComponent(`Unser Eisenhorn-Team: ${app.team.join(', ')}\nTrag dein Training ein und vergleich dich mit uns: ${location.origin}`)}`, '_blank', 'noopener');
   const val = (v, unit, digits = 0) => (v == null ? '–' : `${de(v, digits)} ${unit}`);
   return [
     h('section', { class: 'panel stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Team Power Index'),
       h('div', { class: 'chips' }, [['30', '30 Tage'], ['ALL', 'Gesamt']].map(([v, t]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(app.teamRange === v), onclick: () => { app.teamRange = v; refresh(); } }, t)))),
-    rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Power'), h('th', { class: 'num' }, 'Intensität'), h('th', { class: 'num' }, 'Woche'), h('th', { class: 'num' }, app.date === today ? 'Heute Ø' : `${shortDate(app.date)} Ø`), h('th', { class: 'num' }, 'Bester Satz'), h('th', {}, ''))),
-      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name)), h('td', { class: 'num' }, h('b', {}, r.power == null ? '–' : de(r.power))), h('td', { class: 'num' }, val(r.intensity, '%')),
+      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name), r.name === me() && h('span', { class: 'muted' }, ' (du)')), h('td', { class: 'num' }, h('b', {}, r.power == null ? '–' : de(r.power))), h('td', { class: 'num' }, val(r.intensity, '%')),
         h('td', { class: 'num' }, plural(r.week, 'Tag', 'Tage')), h('td', { class: 'num' }, val(r.day, 'kg', 1)), h('td', { class: 'num' }, val(r.best, 'kg', 1)),
-        h('td', { class: 'num' }, iconButton('close', `${r.name} aus dem Team nehmen`, () => { app.team = app.team.filter((n) => n !== r.name); saveTeam(); refresh(); })))))))
-      : h('p', { class: 'empty' }, 'Füge dich und deine Trainingspartner mit ihrem Nutzernamen hinzu.'),
+        h('td', { class: 'num' }, r.name !== me() && iconButton('close', `${r.name} aus dem Team nehmen`, () => removeMember(r.name)))))))),
     open > 0 && h('div', { class: 'hint row between' }, h('span', {}, `${plural(open, 'Grundübung zählt', 'Grundübungen zählen')} noch nicht mit, weil die Zeiten zur Satzzahl fehlen.`), button('Zeiten eintragen', () => show('more'), 'btn')),
     h('p', { class: 'small muted' }, 'Power ist der Schnitt aller Grundübungen: Last in kg, gewichtet mit Satzzahl, Arbeits- und Pausenzeit. Bei 4 Sätzen mit 50 s Arbeit und 80 s Pause entspricht er genau den kg. Intensität ist die durchschnittliche Stufe im Verhältnis zu Stufe 12, ohne Kolben und Zeiten.')),
-    h('section', { class: 'panel stack' }, h('h2', {}, 'Mitglied hinzufügen'),
-      h('form', { class: 'row', onsubmit: (e) => {
-        e.preventDefault();
-        busy(add, async () => {
-          const name = input.value.trim().toUpperCase();
-          if (!name) return;
-          if (app.team.includes(name)) throw new S.UserError(`${name} ist schon im Team.`);
-          if (!await S.userExists(name)) throw new S.UserError(`Es gibt kein Konto mit dem Namen ${name}.`);
-          app.team.push(name); saveTeam();
-          await loadAll(); refresh();
-        });
-      } }, input, add), app.team.length > 0 && button('Team über WhatsApp einladen', share)),
-  ];
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Trainingspartner einladen'),
+      h('p', { class: 'muted' }, 'Verschick einen Link. Wer ihn öffnet und sich anmeldet, kommt mit einem Tippen ins Team. Den Nutzernamen brauchst du nicht zu kennen.'),
+      inviteBtn,
+      h('div', { class: 'row' }, button('Code eingeben', askCode), app.teamCode && button('Team verlassen', leave, 'btn-link')),
+      h('details', { class: 'more' }, h('summary', {}, 'Mit Nutzernamen hinzufügen'), addForm()),
+      h('p', { class: 'small muted' }, 'Alle im Team sehen die Werte in dieser Tabelle.'))];
+}
+
+const inviteUrl = () => `${location.origin}/?team=${app.teamCode}`;
+async function ensureTeam() {
+  if (app.teamCode) return;
+  app.teamCode = await S.createTeam(me(), app.team);
+  setTeam([me(), ...app.team]);
+  refresh();
+}
+function setTeam(members) {
+  app.team = [...new Set(members.map((m) => m.toLowerCase()))].filter((m) => m !== me());
+  S.local.set('myIronTeam', app.team);
+}
+async function applyTeam(members) {
+  setTeam(members);
+  await loadAll();
+  if (app.view === 'team') refresh();
+}
+// Holt Änderungen, die andere am Team gemacht haben
+async function syncTeam() {
+  if (!app.teamCode) return;
+  const members = await S.loadTeam(app.teamCode);
+  if (members?.includes(me())) {
+    if (members.filter((m) => m !== me()).sort().join() !== [...app.team].sort().join()) await applyTeam(members);
+  } else { app.teamCode = null; await applyTeam([]); }
+}
+
+function openInvite() {
+  const url = inviteUrl();
+  const text = 'Komm in mein Eisenhorn-Team:';
+  const link = h('input', { readonly: true, value: url, 'aria-label': 'Einladungslink', onfocus: (e) => e.target.select() });
+  const copy = button('Link kopieren', async () => {
+    try { await navigator.clipboard.writeText(url); toast('Link kopiert.'); } catch { link.focus(); toast('Kopier den markierten Link von Hand.'); }
+  }, navigator.share ? 'btn btn-block' : 'btn btn-primary btn-block');
+  dialog('Trainingspartner einladen', h('div', { class: 'stack' },
+    navigator.share && button('Link teilen', () => navigator.share({ title: 'Eisenhornator', text, url }).catch((e) => { if (e.name !== 'AbortError') toast('Teilen geht hier nicht. Kopier den Link.', { error: true }); }), 'btn btn-primary btn-big btn-block'),
+    link, copy,
+    h('p', { class: 'center' }, 'Oder den Code ansagen:', h('strong', { class: 'team-code num' }, L.showTeamCode(app.teamCode))),
+    h('p', { class: 'small muted' }, 'Link und Code bleiben gültig. Gib sie nur Leuten, die ins Team sollen.')));
+}
+
+function askCode() {
+  const input = h('input', { required: true, autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', placeholder: 'ABCD-2345' });
+  const go = h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Weiter');
+  const d = dialog('Team beitreten', h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    busy(go, async () => {
+      const code = L.parseTeamCode(input.value);
+      if (!code) throw new S.UserError('Der Code hat 8 Zeichen, zum Beispiel ABCD-2345.');
+      if (await join(code)) d.close();
+    });
+  } }, h('label', { class: 'field' }, h('span', {}, 'Code oder Link aus der Einladung'), input), go));
+  input.focus();
+}
+
+async function join(code) {
+  if (code === app.teamCode) { toast('Du bist schon in diesem Team.'); return true; }
+  const members = await S.loadTeam(code);
+  if (!members) throw new S.UserError('Dieses Team gibt es nicht. Prüfe den Code.');
+  const others = members.filter((m) => m !== me());
+  const ok = await confirmDialog('Team beitreten', `${others.length ? `Im Team: ${others.join(', ')}. ` : ''}Die Mitglieder sehen dann deine Trainingswerte und du ihre.${app.teamCode ? ' Dein bisheriges Team verlässt du damit.' : ''}`, 'Beitreten', 'btn btn-primary');
+  if (!ok) return false;
+  const next = await S.joinTeam(code, me(), app.teamCode);
+  app.teamCode = code;
+  await applyTeam(next);
+  show('team');
+  toast('Du bist jetzt im Team.');
+  return true;
+}
+
+async function leave() {
+  if (!await confirmDialog('Team verlassen', 'Du siehst die Werte der anderen dann nicht mehr. Mit dem Link oder Code kannst du wieder beitreten.', 'Team verlassen')) return;
+  try {
+    await S.leaveTeam(app.teamCode, me());
+    app.teamCode = null;
+    await applyTeam([]);
+    toast('Du hast das Team verlassen.');
+  } catch (e) { toast(e instanceof S.UserError ? e.message : explain(e), { error: true }); }
+}
+
+async function removeMember(name) {
+  if (!await confirmDialog('Aus dem Team nehmen', `${name} verschwindet für alle aus dem Team. Die Trainings bleiben erhalten.`, `${name} entfernen`)) return;
+  try {
+    await applyTeam(app.teamCode ? await S.changeTeam(app.teamCode, (m) => m.filter((x) => x !== name)) : app.team.filter((m) => m !== name));
+  } catch (e) { toast(e instanceof S.UserError ? e.message : explain(e), { error: true }); }
+}
+
+function addForm() {
+  const input = h('input', { 'aria-label': 'Nutzername', placeholder: 'Nutzername', autocapitalize: 'none', autocomplete: 'off', style: 'flex:1;width:auto', required: true });
+  const add = h('button', { type: 'submit', class: 'btn' }, 'Hinzufügen');
+  return h('form', { class: 'row', onsubmit: (e) => {
+    e.preventDefault();
+    busy(add, async () => {
+      const name = input.value.trim().toLowerCase();
+      if (!name) return;
+      if (name === me() || app.team.includes(name)) throw new S.UserError(`${name} ist schon im Team.`);
+      if (!await S.userExists(name)) throw new S.UserError(`Es gibt kein Konto mit dem Namen ${name}. Schick stattdessen eine Einladung.`);
+      await ensureTeam();
+      await applyTeam(await S.changeTeam(app.teamCode, (m) => [...new Set([...m, name])]));
+    });
+  } }, input, add);
+}
+
+// Einladung aus dem Link merken, bis die Person angemeldet ist
+const INVITE = 'eh_invite';
+{
+  const params = new URLSearchParams(location.search);
+  if (params.has('team')) {
+    const code = L.parseTeamCode(params.get('team'));
+    if (code) S.local.set(INVITE, code); else toast('Dieser Einladungslink ist unvollständig.', { error: true });
+    params.delete('team');
+    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : ''));
+  }
+}
+async function openPendingInvite() {
+  const code = S.local.get(INVITE, null);
+  if (!code) return;
+  try { await join(code); S.local.remove(INVITE); } catch (e) {
+    if (e instanceof S.UserError) S.local.remove(INVITE);
+    toast(e instanceof S.UserError ? e.message : explain(e), { error: true });
+  }
 }
 
 // ---------- Mehr ----------
@@ -666,13 +778,15 @@ async function start() {
     app.catalog = catalog;
     app.settings = { ...DEFAULTS, ...S.local.get(`eh_settings_${name}`, {}) };
     app.settings.interval = { ...DEFAULTS.interval, ...app.settings.interval };
-    app.team = S.local.get('myIronTeam', []).map(String);
+    app.teamCode = account.teamCode;
+    setTeam(S.local.get('myIronTeam', []).map(String));
     app.blocks = S.local.get(`eh_draft_${name}`, null)?.blocks ?? [];
     await loadAll();
     // Wer schon halbe Stufen eingetragen hat, besitzt ein neueres Gerät
     app.settings.half ??= L.usesHalfSteps(mine());
     document.getElementById('toasts').replaceChildren();
     renderShell();
+    syncTeam().catch(() => {}).then(openPendingInvite); // offline gilt die zuletzt bekannte Liste
   } catch (e) {
     root.replaceChildren(h('div', { class: 'empty', style: 'padding-top:30vh' }, explain(e), button('Erneut versuchen', () => location.reload(), 'btn btn-primary'),
       button('Abmelden', () => { S.session.end(); location.reload(); }, 'btn-link')));

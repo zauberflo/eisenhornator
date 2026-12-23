@@ -83,6 +83,12 @@ test('Power-Index: Last, Satzzahl und Zeiten', () => {
   assert.equal(L.powerIndex(l(4), null), null);
   assert.deepEqual([log({ work: 50, rest: 80 }).work, log({ work: 50 }).work, log({ work: '50', rest: 1 }).work], [50, undefined, undefined]);
 });
+test('Team-Code: Code, Schreibweise und Link', () => {
+  assert.equal(L.parseTeamCode(' abcd-2345 '), 'ABCD2345');
+  assert.equal(L.parseTeamCode('https://eisenhornator.web.app/?team=ABCD2345'), 'ABCD2345');
+  for (const x of ['', null, 'ABCD234', 'ABCD-2340', '../users']) assert.equal(L.parseTeamCode(x), null);
+  assert.equal(L.parseTeamCode(L.showTeamCode('ABCD2345')), 'ABCD2345');
+});
 test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(isoWeek('2024-12-30'), { year: 2025, week: 1 });
   assert.deepEqual(isoWeek('2027-01-01'), { year: 2026, week: 53 });
