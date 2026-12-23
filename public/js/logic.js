@@ -18,12 +18,6 @@ export const clampLevel = (n) => Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, Math.ro
 export const stepLevel = (l, dir, step) => clampLevel(dir > 0 ? (Math.floor(l / step) + 1) * step : (Math.ceil(l / step) - 1) * step);
 export const usesHalfSteps = (logs) => logs.some((l) => l.levels.some((n) => n % 1));
 
-// Zum Vergleich zählen zuerst Trainings mit gleicher Satzzahl: drei schwere Sätze sagen
-// wenig über die Stufe für acht kurze.
-export function comparable(history, sets) {
-  const same = history.filter((l) => l.levels.length === sets);
-  return same.length ? same : history;
-}
 export const resizeLevels = (levels, n) => Array.from({ length: n }, (_, i) => levels[i] ?? levels.at(-1) ?? 5);
 
 // ---------- Datum (immer lokale Zeit, Format JJJJ-MM-TT) ----------
@@ -87,6 +81,10 @@ const isYes = (v) => v === true || /^(ja|true|1|x)$/i.test(String(v ?? '').trim(
 
 // Bringt alle bisherigen Datenformate auf eine Form. Alte Einträge bleiben in der
 // Datenbank unverändert, bis sie jemand bearbeitet.
+// Arbeits- und Pausenzeit in Sekunden, nur wenn beide brauchbar gespeichert sind
+export const validTimes = ({ work, rest } = {}) => (Number.isInteger(work) && work >= 5 && work <= 600
+  && Number.isInteger(rest) && rest >= 0 && rest <= 600 ? { work, rest } : {});
+
 export function normalizeLog(raw, catalog) {
   let levels = parseLevels(raw.sets);
   let height = String(raw.height ?? '').trim();
@@ -110,6 +108,7 @@ export function normalizeLog(raw, catalog) {
     piston: parsePiston(raw.piston),
     height: /^\d+$/.test(height) && Number(height) > 0 ? Number(height) : null,
     levels,
+    ...validTimes(raw),
     isExtra: extra,
     notes: String(raw.notes ?? ''),
     created: raw.createdAt?.toMillis?.() ?? raw.createdAt ?? 0,
@@ -122,6 +121,17 @@ const mean = (a) => (a.length ? a.reduce((s, n) => s + n, 0) / a.length : null);
 export const setWeights = (log) => log.levels.map((l) => kgFor(log.piston, l)).filter((k) => k != null);
 export const avgKg = (log) => mean(setWeights(log));
 export const maxKg = (log) => (setWeights(log).length ? Math.max(...setWeights(log)) : null);
+
+// Power-Index: Durchschnittslast, gewichtet mit der gesamten Arbeitszeit und dem Anteil der
+// Arbeit am Takt aus Arbeit und Pause (geometrisches Mittel). Maßstab ist das Profil
+// 4 x 50 s mit 80 s Pause, dort entspricht der Index der Last in kg.
+const effort = (sets, { work, rest }) => Math.sqrt(sets * work * (work / (work + rest)));
+const BASE = effort(4, { work: 50, rest: 80 });
+export function powerIndex(log, times) {
+  const kg = avgKg(log);
+  return kg == null || !times ? null : kg * (effort(log.levels.length, times) / BASE);
+}
+
 export const avgLevel = (log) => mean(log.levels);
 
 // Sucht je Eintrag das jeweils VORHERIGE Training derselben Übung und markiert Bestwerte.

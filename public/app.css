@@ -183,9 +183,9 @@ details.more > summary { cursor: pointer; color: var(--blue); font-weight: 600; 
 .dialog .block { padding: 0; }
 
 /* Timer */
-.timer { text-align: center; display: grid; gap: .75rem; padding: 1rem 0; }
+.timer { container-type: inline-size; text-align: center; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem 0; }
 .timer-phase { font-size: 1.4rem; font-weight: 700; }
-.timer-clock { font-size: clamp(5.5rem, 30vw, 8rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.timer-clock { font-size: 5.5rem; font-size: min(8rem, 34cqi); white-space: nowrap; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
 .timer[data-kind=work] :is(.timer-phase, .timer-clock) { color: var(--gold); }
 .timer[data-kind=rest] :is(.timer-phase, .timer-clock) { color: var(--blue); }
 .timer[data-kind=done] :is(.timer-phase, .timer-clock) { color: var(--good); }

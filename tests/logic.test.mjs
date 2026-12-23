@@ -73,6 +73,16 @@ test('Halbe und ganze Stufen', () => {
   assert.deepEqual(L.resizeLevels([8, 7], 4), [8, 7, 7, 7]);
   assert.deepEqual(L.resizeLevels([], 2), [5, 5]);
 });
+test('Power-Index: Last, Satzzahl und Zeiten', () => {
+  const l = (n) => log({ sets: Array(n).fill('S7') });
+  const kg = L.avgKg(l(4));
+  const pi = (n, work, rest) => L.powerIndex(l(n), { work, rest }) / kg;
+  assert.ok(Math.abs(pi(4, 50, 80) - 1) < 1e-9);
+  assert.ok(pi(4, 60, 80) > 1 && pi(4, 50, 100) < 1 && pi(5, 50, 80) > 1);
+  assert.ok(pi(1, 5, 0) < 0.3);
+  assert.equal(L.powerIndex(l(4), null), null);
+  assert.deepEqual([log({ work: 50, rest: 80 }).work, log({ work: 50 }).work, log({ work: '50', rest: 1 }).work], [50, undefined, undefined]);
+});
 test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(isoWeek('2024-12-30'), { year: 2025, week: 1 });
   assert.deepEqual(isoWeek('2027-01-01'), { year: 2026, week: 53 });

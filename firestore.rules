@@ -35,6 +35,8 @@ service cloud.firestore {
           && d.height is string && d.height.size() <= 4
           && d.sets is list && d.sets.size() > 0 && d.sets.size() <= 12
           && d.isExtra is bool
+          && d.get('work', 5) is int && d.get('work', 5) >= 5 && d.get('work', 5) <= 600
+          && d.get('rest', 0) is int && d.get('rest', 0) >= 0 && d.get('rest', 0) <= 600
           && d.notes is string && d.notes.size() <= 500;
       }
       allow read, delete: if true;

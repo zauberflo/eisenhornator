@@ -9,7 +9,7 @@ const root = document.getElementById('root');
 const app = {
   account: null, catalog: null, logs: [], notes: new Map(), view: 'train', date: L.isoDate(),
   blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
-  limit: 20, progressKey: null, teamRange: '30',
+  limit: 20, progressKey: null, progressMode: 'kg', teamRange: '30',
 };
 const DEFAULTS = { goal: 5, mode: 'plan', interval: { sets: 4, work: 50, rest: 80 }, times: {}, half: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -29,6 +29,10 @@ function currentInterval(date = app.date) {
   const { sets } = planFor(date);
   return { sets, times: app.settings.times[sets] ?? TIMES[sets] };
 }
+// Zeiten eines Eintrags: gespeichert, sonst aus dem Profil der Satzzahl. Zusatzübungen
+// laufen meist ohne Timer und haben deshalb keine.
+const timesOf = (l) => (l.work ? l : l.isExtra ? null : app.settings.times[l.levels.length] ?? TIMES[l.levels.length] ?? null);
+const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
 const stateText = (state, done) => (state === 'queued' ? 'Offline gespeichert. Wird übertragen, sobald du Netz hast.' : done);
@@ -127,7 +131,8 @@ function pickExercise(onPick, startGroup = null) {
 function newBlock(ex, isExtra) {
   const all = mine().filter((l) => l.exerciseId === ex.id);
   const { sets } = currentInterval();
-  const s = L.suggest(isExtra ? all : L.comparable(all, sets), step());
+  // Voreingestellt ist immer das letzte Training dieser Übung, auch bei anderer Satzzahl
+  const s = L.suggest(all, step());
   return {
     exerciseId: ex.id, name: ex.name, piston: s?.last.piston ?? '26', height: s?.last.height ?? null,
     levels: isExtra && s ? [...s.last.levels] : L.resizeLevels(s?.last.levels ?? [], sets), isExtra, notes: '',
@@ -172,13 +177,19 @@ function blockEditor(block, { onChange, onRemove, history }) {
     });
     count.textContent = block.levels.length;
     pistons.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === block.piston)));
-    const s = history && L.suggest(L.comparable(history(), block.levels.length), step());
-    const show = s && s.next && s.next.join() !== block.levels.join();
-    hint.className = s ? 'hint row between' : '';
-    hint.replaceChildren(...(!s ? [] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
-      s.next && ' Diese Last hast du zweimal gehalten.'),
-    show && button(`${s.next.map(level).join(' / ')} versuchen`, () => {
-      block.levels = [...s.next]; block.piston = s.last.piston ?? block.piston; draw(); onChange();
+    const logs = history?.() ?? [];
+    const n = block.levels.length;
+    const s = L.suggest(logs, step());
+    const next = s?.next && L.resizeLevels(s.next, n);
+    const show = next && next.join() !== block.levels.join();
+    // Bei anderer Satzzahl hilft zusätzlich das letzte Training mit gleich vielen Sätzen
+    const same = s && s.last.levels.length !== n && logs.find((l) => l.levels.length === n);
+    hint.className = history ? 'hint row between' : '';
+    hint.replaceChildren(...(!history ? [] : !s ? [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
+      same && ` Mit ${n} ${n === 1 ? 'Satz' : 'Sätzen'} am ${shortDate(same.date)}: ${same.levels.map(level).join(' / ')}${same.piston ? ` mit P${same.piston}` : ''}.`,
+      next && ' Diese Last hast du zweimal gehalten.'),
+    show && button(`${next.map(level).join(' / ')} versuchen`, () => {
+      block.levels = [...next]; block.piston = s.last.piston ?? block.piston; draw(); onChange();
     })].filter(Boolean)));
   }
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
@@ -276,7 +287,8 @@ function renderTrain() {
     app.date = L.parseDate(e.target.value) ?? L.isoDate(); refresh();
   } });
   const save = button('Training speichern', () => busy(save, async () => {
-    const logs = app.blocks.map((b) => ({ ...b, userId: me(), date: app.date, notes: b.notes.trim() }));
+    const { sets, times } = currentInterval();
+    const logs = app.blocks.map((b) => ({ ...b, ...(!b.isExtra && b.levels.length === sets ? times : {}), userId: me(), date: app.date, notes: b.notes.trim() }));
     const { logs: saved, state } = await S.addLogs(logs);
     setLogs([...saved.map(enrich), ...app.logs]);
     const records = saved.filter((l) => app.notes.get(l.id)?.record);
@@ -502,16 +514,22 @@ function renderProgress() {
     if (!items.length) return;
     const best = items.reduce((a, b) => (L.maxKg(b) > L.maxKg(a) ? b : a));
     const diff = L.avgKg(items.at(-1)) - L.avgKg(items[0]);
+    const byPower = app.progressMode === 'power';
+    const value = byPower ? power : L.avgKg;
+    const shown = items.filter((l) => value(l) != null);
+    const unit = byPower ? 'Punkte' : 'kg';
     box.replaceChildren(
       h('dl', { class: 'stats num' },
         h('div', {}, h('dt', {}, 'Schwerster Satz'), h('dd', {}, `${de(L.maxKg(best), 2)} `, h('small', {}, `kg am ${fmtDate(best.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`))),
         h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', {}, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg im Schnitt'))),
         h('div', {}, h('dt', {}, 'Trainiert'), h('dd', {}, `${items.length} `, h('small', {}, 'Mal')))),
-      plot({ unit: 'Durchschnittslast je Training in kg', label: `Verlauf der Durchschnittslast, ${items.length} Trainings`,
-        points: items.map((l) => ({ x: L.daysBetween(items[0].date, items.at(-1).date) > 300 ? fmtDate(l.date, { month: '2-digit', year: 'numeric' }) : shortDate(l.date), y: L.avgKg(l), tip: `${fmtDate(l.date)}: ${de(L.avgKg(l))} kg` })) }),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Diagramm zeigt' }, [['kg', 'Last'], ['power', 'Power-Index']].map(([v, t]) => button(t, () => { app.progressMode = v; draw(); }, '', { 'aria-pressed': String(app.progressMode === v) }))),
+      shown.length < items.length && h('p', { class: 'small muted' }, `${plural(items.length - shown.length, 'Training fehlt', 'Trainings fehlen')} im Power-Index, weil die Zeiten nicht bekannt sind. Für Grundübungen trägst du sie unter „Mehr“ ein.`),
+      shown.length > 0 && plot({ unit: byPower ? 'Power-Index je Training' : 'Durchschnittslast je Training in kg', label: `Verlauf ${byPower ? 'des Power-Index' : 'der Durchschnittslast'}, ${shown.length} Trainings`,
+        points: shown.map((l) => ({ x: L.daysBetween(items[0].date, items.at(-1).date) > 300 ? fmtDate(l.date, { month: '2-digit', year: 'numeric' }) : shortDate(l.date), y: value(l), tip: `${fmtDate(l.date)}: ${de(value(l))} ${unit}` })) }),
       h('details', { class: 'more' }, h('summary', {}, 'Als Tabelle'), h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'))),
-        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num' }, `${de(L.avgKg(l))} kg`))))))));
+        h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'), h('th', { class: 'num' }, 'Power'))),
+        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num' }, `${de(L.avgKg(l))} kg`), h('td', { class: 'num' }, power(l) == null ? '–' : de(power(l))))))))));
   }
   draw();
   const counts = Object.entries(GROUPS).map(([id, g]) => ({ name: g.name, n: recent.filter((l) => l.group === id).length }));
@@ -543,13 +561,17 @@ function renderTeam() {
     const logs = app.logs.filter((l) => l.userId === name.toLowerCase());
     const range = logs.filter((l) => l.date > from && l.levels.length);
     const top = range.map(L.maxKg).filter((k) => k != null);
+    const base = range.filter((l) => !l.isExtra && L.avgKg(l) != null);
+    const known = base.map(power).filter((n) => n != null);
     const day = logs.filter((l) => l.date === app.date).map(L.avgKg).filter((k) => k != null);
     return {
       name, week: L.trainingDays(logs.filter((l) => l.date >= monday)).size, days: L.trainingDays(range).size,
+      base: base.length, known: known.length, power: known.length ? known.reduce((a, b) => a + b, 0) / known.length : null,
       intensity: range.length ? (range.reduce((s, l) => s + L.avgLevel(l), 0) / range.length / L.MAX_LEVEL) * 100 : null,
       best: top.length ? Math.max(...top) : null, day: day.length ? day.reduce((a, b) => a + b, 0) / day.length : null,
     };
-  }).sort((a, b) => (b.intensity ?? -1) - (a.intensity ?? -1));
+  }).sort((a, b) => (b.power ?? -1) - (a.power ?? -1));
+  const open = rows.reduce((s, r) => s + r.base - r.known, 0);
   const input = h('input', { 'aria-label': 'Name des Mitglieds', placeholder: 'Name', autocapitalize: 'none', style: 'flex:1;width:auto', required: true });
   const add = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Hinzufügen');
   const share = () => window.open(`https://wa.me/?text=${encodeURIComponent(`Unser Eisenhorn-Team: ${app.team.join(', ')}\nTrag dein Training ein und vergleich dich mit uns: ${location.origin}`)}`, '_blank', 'noopener');
@@ -558,12 +580,13 @@ function renderTeam() {
     h('section', { class: 'panel stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Team Power Index'),
       h('div', { class: 'chips' }, [['30', '30 Tage'], ['ALL', 'Gesamt']].map(([v, t]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(app.teamRange === v), onclick: () => { app.teamRange = v; refresh(); } }, t)))),
     rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Intensität'), h('th', { class: 'num' }, 'Woche'), h('th', { class: 'num' }, app.date === today ? 'Heute Ø' : `${shortDate(app.date)} Ø`), h('th', { class: 'num' }, 'Bester Satz'), h('th', {}, ''))),
-      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name)), h('td', { class: 'num' }, h('b', {}, val(r.intensity, '%'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Power'), h('th', { class: 'num' }, 'Intensität'), h('th', { class: 'num' }, 'Woche'), h('th', { class: 'num' }, app.date === today ? 'Heute Ø' : `${shortDate(app.date)} Ø`), h('th', { class: 'num' }, 'Bester Satz'), h('th', {}, ''))),
+      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name)), h('td', { class: 'num' }, h('b', {}, r.power == null ? '–' : de(r.power))), h('td', { class: 'num' }, val(r.intensity, '%')),
         h('td', { class: 'num' }, plural(r.week, 'Tag', 'Tage')), h('td', { class: 'num' }, val(r.day, 'kg', 1)), h('td', { class: 'num' }, val(r.best, 'kg', 1)),
         h('td', { class: 'num' }, iconButton('close', `${r.name} aus dem Team nehmen`, () => { app.team = app.team.filter((n) => n !== r.name); saveTeam(); refresh(); })))))))
       : h('p', { class: 'empty' }, 'Füge dich und deine Trainingspartner mit ihrem Nutzernamen hinzu.'),
-    h('p', { class: 'small muted' }, 'Intensität ist die durchschnittliche Stufe im Verhältnis zu Stufe 12. Den Kolben berücksichtigt sie nicht.')),
+    open > 0 && h('div', { class: 'hint row between' }, h('span', {}, `${plural(open, 'Grundübung zählt', 'Grundübungen zählen')} noch nicht mit, weil die Zeiten zur Satzzahl fehlen.`), button('Zeiten eintragen', () => show('more'), 'btn')),
+    h('p', { class: 'small muted' }, 'Power ist der Schnitt aller Grundübungen: Last in kg, gewichtet mit Satzzahl, Arbeits- und Pausenzeit. Bei 4 Sätzen mit 50 s Arbeit und 80 s Pause entspricht er genau den kg. Intensität ist die durchschnittliche Stufe im Verhältnis zu Stufe 12, ohne Kolben und Zeiten.')),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Mitglied hinzufügen'),
       h('form', { class: 'row', onsubmit: (e) => {
         e.preventDefault();
@@ -619,6 +642,7 @@ function renderMore() {
     h('section', { class: 'panel help' }, h('h2', {}, 'So liest du die Werte'), h('dl', {},
       h('div', {}, h('dt', {}, 'Schnitt'), h('dd', {}, 'Durchschnittliche Last aller Sätze einer Übung, berechnet aus Kolben und Stufe.')),
       h('div', {}, h('dt', {}, '+ oder − kg'), h('dd', {}, 'Vergleich mit deinem vorherigen Training derselben Übung. Unter 0,2 kg Unterschied steht „Gehalten“.')),
+      h('div', {}, h('dt', {}, 'Power-Index'), h('dd', {}, 'Macht Trainings mit verschiedener Satzzahl vergleichbar. Mehr Arbeit und weniger Pause erhöhen den Wert bei gleicher Last. Er ist ein Rechenwert, keine Messung.')),
       h('div', {}, h('dt', {}, 'Bestwert'), h('dd', {}, 'Dein schwerster Satz in dieser Übung bis zu diesem Tag.')),
       h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. Satzzahl und Übungen wechseln alle fünf Kalenderwochen. Die App leitet den Plan aus Trainingstagebüchern der letzten Jahre ab. Weicht mike5 davon ab, gilt mike5.'))),
     h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),

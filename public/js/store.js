@@ -1,6 +1,6 @@
 // Datenzugriff: Firestore, Anmeldung und lokale Einstellungen.
 /* global firebase */
-import { normalizeLog, createCatalog, exerciseLabel, byNewest } from './logic.js';
+import { normalizeLog, createCatalog, exerciseLabel, byNewest, validTimes } from './logic.js';
 
 firebase.initializeApp({
   apiKey: 'AIzaSyBR8eJNNC-iEOpmRzvfz4yiOTLxKl5BqtU',
@@ -152,7 +152,7 @@ export async function loadLogs({ isMaster, names, catalog }) {
 const toDoc = (l) => ({
   userId: l.userId, date: l.date, exerciseId: l.exerciseId ?? '', exercise: exerciseLabel(l),
   piston: l.piston, height: String(l.height ?? 0), sets: l.levels.map((n) => `S${n}`),
-  isExtra: l.isExtra, notes: l.notes,
+  isExtra: l.isExtra, notes: l.notes, ...validTimes(l),
 });
 
 // Ohne Netz bestätigt Firestore nie. Der Eintrag liegt dann schon in der lokalen
