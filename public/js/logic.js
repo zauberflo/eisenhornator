@@ -14,6 +14,18 @@ export const MAX_SETS = 12;
 export const kgFor = (piston, level) => WEIGHTS[piston]?.[level] ?? null;
 export const clampLevel = (n) => Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, Math.round(n * 2) / 2));
 
+// Eine Rast hoch oder runter. Bei ganzen Stufen landet S7,5 auf S8 bzw. S7.
+export const stepLevel = (l, dir, step) => clampLevel(dir > 0 ? (Math.floor(l / step) + 1) * step : (Math.ceil(l / step) - 1) * step);
+export const usesHalfSteps = (logs) => logs.some((l) => l.levels.some((n) => n % 1));
+
+// Zum Vergleich zählen zuerst Trainings mit gleicher Satzzahl: drei schwere Sätze sagen
+// wenig über die Stufe für acht kurze.
+export function comparable(history, sets) {
+  const same = history.filter((l) => l.levels.length === sets);
+  return same.length ? same : history;
+}
+export const resizeLevels = (levels, n) => Array.from({ length: n }, (_, i) => levels[i] ?? levels.at(-1) ?? 5);
+
 // ---------- Datum (immer lokale Zeit, Format JJJJ-MM-TT) ----------
 const pad = (n) => String(n).padStart(2, '0');
 export const isoDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -136,13 +148,14 @@ export function annotate(logs) {
 }
 
 // Vorschlag für das nächste Training: gleiche Einstellung wie zuletzt, und wenn zweimal
-// hintereinander dieselbe Last gehalten wurde, eine halbe Stufe mehr.
-export function suggest(history) {
+// hintereinander dieselbe Last gehalten wurde, eine Schrittweite mehr. Ältere Geräte haben
+// keine halben Stufen, dort ist die Schrittweite 1.
+export function suggest(history, step = 0.5) {
   const [a, b] = history;
   if (!a?.levels.length) return null;
   const same = b && a.piston === b.piston && a.levels.join() === b.levels.join();
   const canRise = same && Math.max(...a.levels) < MAX_LEVEL;
-  return { last: a, next: canRise ? a.levels.map((l) => clampLevel(l + 0.5)) : null };
+  return { last: a, next: canRise ? a.levels.map((l) => stepLevel(l, 1, step)) : null };
 }
 
 // ---------- Auswertung ----------
@@ -170,16 +183,6 @@ export function weekStreak(logs, today, goal) {
   for (const w of weeks.slice(1)) { if (w.days < goal) break; streak++; }
   return streak;
 }
-
-export const CYCLE_WEEKS = 5;
-export function cycleInfo(start, today) {
-  const n = daysBetween(start, today);
-  if (n < 0) return null;
-  const week = Math.floor(n / 7) + 1;
-  return { week, due: week > CYCLE_WEEKS, end: addDays(start, CYCLE_WEEKS * 7) };
-}
-
-export const intervalSeconds = ({ sets, work, rest }) => sets * work + (sets - 1) * rest;
 
 // ---------- CSV ----------
 export function parseCsv(text) {

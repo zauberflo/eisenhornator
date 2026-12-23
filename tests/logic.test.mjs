@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
+import { planFor, isoWeek, BLOCKS, PLAN_GROUPS } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -47,7 +48,6 @@ test('Datum, Wochen und Serie', () => {
   assert.equal(L.weekStreak(logs, '2026-12-23', 2), 2);
   assert.equal(L.weekStreak(logs, '2026-12-23', 1), 3);
   assert.equal(L.weekStreak(logs, '2026-12-23', 3), 0);
-  assert.deepEqual(L.cycleInfo('2026-12-01', '2026-12-08'), { week: 2, due: false, end: '2027-01-05' });
 });
 test('CSV: Export und Import ergeben dieselben Daten', () => {
   const l = log({ sets: ['S8', 'S7.5'], notes: '=1+1; "gut"\nweiter', height: '44', isExtra: true });
@@ -63,4 +63,24 @@ test('CSV: Kurzformat, Fehlerzeilen, fremde Nutzer', () => {
   const r = L.readImport(text, { catalog: cat, user: 'flo', isMaster: false, existing: [] });
   assert.deepEqual([r.logs[0].userId, r.logs[0].levels, r.logs[0].notes], ['flo', [9.5, 9], 'Limit!']);
   assert.deepEqual(r.errors.map((e) => e.line), [3, 4]);
+});
+
+test('Halbe und ganze Stufen', () => {
+  assert.deepEqual([L.stepLevel(7, 1, 0.5), L.stepLevel(7, 1, 1), L.stepLevel(7.5, 1, 1), L.stepLevel(7.5, -1, 1), L.stepLevel(12, 1, 1), L.stepLevel(1, -1, 1)], [7.5, 8, 8, 7, 12, 1]);
+  assert.deepEqual(L.suggest([log({ sets: ['S8', 'S7'] }), log({ sets: ['S8', 'S7'] })], 1).next, [9, 8]);
+  assert.deepEqual(L.resizeLevels([8, 7], 4), [8, 7, 7, 7]);
+  assert.deepEqual(L.resizeLevels([], 2), [5, 5]);
+});
+test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
+  assert.deepEqual(isoWeek('2024-12-30'), { year: 2025, week: 1 });
+  assert.deepEqual(isoWeek('2027-01-01'), { year: 2026, week: 53 });
+  const p = (d) => { const x = planFor(d); return [x.block, x.sets, x.next]; };
+  assert.deepEqual(p('2026-06-21'), [5, 4, '2026-06-22']);
+  assert.deepEqual(p('2026-06-22'), [6, 6, '2026-07-27']);
+  assert.deepEqual(p('2026-10-05'), [9, 8, '2026-11-09']);
+  assert.deepEqual(p('2026-12-23'), [10, 4, '2027-01-04']);
+  assert.deepEqual(p('2027-01-04'), [1, 6, '2027-02-08']);
+});
+test('Jahresplan: jede Übung gehört zum richtigen Bereich', () => {
+  for (const b of BLOCKS) b.ex.forEach((id, i) => { if (id) assert.equal(cat.get(id)?.group, PLAN_GROUPS[i], id); });
 });

@@ -3,6 +3,7 @@ import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer } from './timer.js';
+import { planFor, PLAN_GROUPS, TIMES } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -10,8 +11,7 @@ const app = {
   blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
   limit: 20, progressKey: null, teamRange: '30',
 };
-const DEFAULTS = { goal: 5, interval: { sets: 4, work: 50, rest: 80 }, cycleStart: null };
-const BIG5 = Object.entries(GROUPS).filter(([, g]) => g.big5);
+const DEFAULTS = { goal: 5, mode: 'plan', interval: { sets: 4, work: 50, rest: 80 }, times: {}, half: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
 const de = (n, digits = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
@@ -21,6 +21,14 @@ const shortDate = (iso) => fmtDate(iso, { day: '2-digit', month: '2-digit' });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const me = () => app.account.name;
 const mine = () => app.logs.filter((l) => l.userId === me());
+const step = () => (app.settings.half ? 0.5 : 1);
+// Aktuelles Intervall: aus dem Jahresplan oder selbst eingestellt. times fehlt, solange
+// Arbeits- und Pausenzeit für diese Satzzahl nicht bekannt sind.
+function currentInterval(date = app.date) {
+  if (app.settings.mode === 'own') { const { sets, work, rest } = app.settings.interval; return { sets, times: { work, rest } }; }
+  const { sets } = planFor(date);
+  return { sets, times: app.settings.times[sets] ?? TIMES[sets] };
+}
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
 const stateText = (state, done) => (state === 'queued' ? 'Offline gespeichert. Wird übertragen, sobald du Netz hast.' : done);
@@ -112,10 +120,12 @@ function pickExercise(onPick, startGroup = null) {
 
 // ---------- Eingabe einer Übung (Training und Bearbeiten) ----------
 function newBlock(ex, isExtra) {
-  const s = L.suggest(mine().filter((l) => l.exerciseId === ex.id));
+  const all = mine().filter((l) => l.exerciseId === ex.id);
+  const { sets } = currentInterval();
+  const s = L.suggest(isExtra ? all : L.comparable(all, sets), step());
   return {
     exerciseId: ex.id, name: ex.name, piston: s?.last.piston ?? '26', height: s?.last.height ?? null,
-    levels: s ? [...s.last.levels] : Array(app.settings.interval.sets).fill(5), isExtra, notes: '',
+    levels: isExtra && s ? [...s.last.levels] : L.resizeLevels(s?.last.levels ?? [], sets), isExtra, notes: '',
   };
 }
 
@@ -126,8 +136,8 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const pistons = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kolben' }, ['12', '26'].map((p) => h('button', {
     type: 'button', 'data-p': p, onclick: () => { block.piston = p; draw(); onChange(); },
   }, `P${p}`)));
-  const change = (i, d) => {
-    const v = L.clampLevel(block.levels[i] + d);
+  const change = (i, dir) => {
+    const v = L.stepLevel(block.levels[i], dir, step());
     // Folgende Sätze ziehen mit, wie bisher
     for (let n = i; n < block.levels.length; n++) block.levels[n] = v;
     draw(); onChange();
@@ -145,8 +155,8 @@ function blockEditor(block, { onChange, onRemove, history }) {
         const lv = h('strong', { class: 'num' });
         const kg = h('span', { class: 'kg num' });
         return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}`), lv, kg,
-          h('div', {}, button('−', () => change(i, -0.5), 'step', { 'aria-label': `Satz ${i + 1}: halbe Stufe weniger` }),
-            button('+', () => change(i, 0.5), 'step', { 'aria-label': `Satz ${i + 1}: halbe Stufe mehr` }))) };
+          h('div', {}, button('−', () => change(i, -1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe runter` }),
+            button('+', () => change(i, 1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe rauf` }))) };
       });
       sets.replaceChildren(...cells.map((c) => c.el));
     }
@@ -157,7 +167,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
     });
     count.textContent = block.levels.length;
     pistons.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === block.piston)));
-    const s = history && L.suggest(history());
+    const s = history && L.suggest(L.comparable(history(), block.levels.length), step());
     const show = s && s.next && s.next.join() !== block.levels.join();
     hint.className = s ? 'hint row between' : '';
     hint.replaceChildren(...(!s ? [] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
@@ -203,40 +213,60 @@ function weekPanel() {
   const n = Array.from({ length: 7 }, (_, i) => L.addDays(start, i));
   const done = n.filter((d) => days.has(d)).length;
   const goal = app.settings.goal;
-  const cycle = app.settings.cycleStart && L.cycleInfo(app.settings.cycleStart, today);
   return h('section', { class: 'panel stack' },
     h('div', { class: 'row between' }, h('h2', {}, done >= goal ? 'Wochenziel erreicht' : `Noch ${plural(goal - done, 'Trainingstag', 'Trainingstage')}`),
       h('span', { class: 'muted num' }, `${done} von ${goal}`)),
     h('div', { class: 'week' }, n.map((d) => h('div', { class: `${days.has(d) ? 'done' : ''} ${d === today ? 'today' : ''}`, 'aria-label': `${fmtDate(d)}${days.has(d) ? ', trainiert' : ''}` },
-      fmtDate(d, { weekday: 'short' }), h('i', { class: 'num' }, L.fromIso(d).getDate())))),
-    cycle && h('p', { class: 'small muted' }, cycle.due ? 'Dein 5-Wochen-Intervall ist vorbei. Zeit für ein neues Intervall unter „Mehr“.'
-      : `Intervall-Woche ${cycle.week} von ${L.CYCLE_WEEKS}, Wechsel am ${shortDate(cycle.end)}`));
+      fmtDate(d, { weekday: 'short' }), h('i', { class: 'num' }, L.fromIso(d).getDate())))));
 }
 
-function big5Panel() {
-  const logs = mine();
-  const today = L.isoDate();
-  const rows = BIG5.map(([id, g]) => {
-    const last = logs.find((l) => l.group === id && !l.isExtra) ?? logs.find((l) => l.group === id);
-    return { id, g, last, ago: last ? L.daysBetween(last.date, today) : Infinity };
+const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
+
+function planPanel() {
+  const plan = planFor(app.date);
+  const { sets, times } = currentInterval();
+  const monday = L.weekStart(app.date);
+  const logs = mine().filter((l) => l.date && L.weekStart(l.date) === monday);
+  const rows = PLAN_GROUPS.map((g, i) => {
+    const ex = plan.ex[i] && app.catalog.get(plan.ex[i]);
+    return { g, ex, day: L.addDays(monday, i), done: logs.some((l) => (ex && l.exerciseId === ex.id) || (l.group === g && !l.isExtra)) };
   });
-  const oldest = Math.max(...rows.map((r) => r.ago));
-  const next = rows.find((r) => r.ago === oldest);
-  return h('section', { class: 'panel' }, h('h2', {}, 'Die Big 5'),
-    h('div', { class: 'big5' }, rows.map((r) => h('button', { type: 'button', onclick: () => pickExercise(addBlock, r.id) },
-      h('span', {}, h('b', {}, r.g.big5), ' ', h('span', { class: 'muted small' }, r.g.name)),
-      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.ago === Infinity ? 'noch nie' : r.ago <= 0 ? 'heute' : r.ago === 1 ? 'gestern' : `vor ${r.ago} Tagen`, r === next && ', ist dran')))));
+  const next = rows.find((r) => r.day === app.date && !r.done) ?? rows.find((r) => !r.done);
+  return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
+    h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times)
+      : button('Zeiten eintragen', () => askTimes(sets, refresh), 'btn-link inline')),
+    h('div', { class: 'big5' }, rows.map((r) => h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
+      h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
+      h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
+      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')))),
+    h('p', { class: 'small muted', style: 'margin-top:.6rem' }, `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen.`));
+}
+
+// Fragt Arbeits- und Pausenzeit für eine Satzzahl einmal ab und merkt sie sich.
+function askTimes(sets, then) {
+  const old = app.settings.times[sets] ?? TIMES[sets];
+  const input = (value, min) => h('input', { type: 'number', inputmode: 'numeric', min, max: 600, required: true, value: value ?? '' });
+  const work = input(old?.work, 5);
+  const rest = input(old?.rest, 0);
+  const d = dialog(`Intervall mit ${sets} Sätzen`, h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    app.settings.times[sets] = { work: Number(work.value), rest: Number(rest.value) };
+    saveSettings(); d.close(); then();
+  } }, h('p', { class: 'muted' }, 'Die Zeiten stehen beim Intervall-Timer in mike5. Einmal eingetragen, merkt sich die App sie auch für das nächste Mal.'),
+  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Arbeit in Sekunden'), work), h('label', { class: 'field' }, h('span', {}, 'Pause in Sekunden'), rest)),
+  h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Zeiten speichern')));
+}
+
+function startTimer() {
+  const { sets, times } = currentInterval();
+  const run = () => openTimer({ sets, ...currentInterval().times }, app.blocks[0]?.name ?? plural(sets, 'Satz', 'Sätze'));
+  if (times) run(); else askTimes(sets, () => { refresh(); run(); });
 }
 
 function renderTrain() {
   const date = h('input', { type: 'date', value: app.date, max: L.addDays(L.isoDate(), 1), 'aria-label': 'Trainingstag', style: 'width:auto', onchange: (e) => {
     app.date = L.parseDate(e.target.value) ?? L.isoDate(); refresh();
   } });
-  const { interval } = app.settings;
-  const startTimer = () => {
-    const sets = app.blocks[0]?.levels.length ?? interval.sets;
-    openTimer({ ...interval, sets }, app.blocks[0]?.name ?? 'Intervall-Timer');
-  };
   const save = button('Training speichern', () => busy(save, async () => {
     const logs = app.blocks.map((b) => ({ ...b, userId: me(), date: app.date, notes: b.notes.trim() }));
     const { logs: saved, state } = await S.addLogs(logs);
@@ -258,7 +288,7 @@ function renderTrain() {
         h('div', { class: 'savebar' },
           button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise(addBlock), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
           app.blocks.length > 0 && save)),
-      h('div', { class: 'stack' }, weekPanel(), big5Panel())),
+      h('div', { class: 'stack' }, planPanel(), weekPanel())),
   ];
 }
 const enrich = (l) => ({ ...l, group: app.catalog.get(l.exerciseId)?.group ?? null, key: `#${l.exerciseId}` });
@@ -549,24 +579,29 @@ function renderMore() {
   const s = app.settings;
   const number = (label, value, min, max, set) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'number', inputmode: 'numeric', min, max, value, onchange: (e) => {
     const n = Math.min(max, Math.max(min, Math.round(Number(e.target.value)) || min));
-    e.target.value = n; set(n); saveSettings(); info();
+    e.target.value = n; set(n); saveSettings();
   } }));
-  const total = h('p', { class: 'small muted num' });
-  const info = () => { const t = L.intervalSeconds(s.interval); total.textContent = `Dauer ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} Minuten`; };
-  info();
+  const seg = (label, value, options, set) => h('div', { class: 'field' }, h('span', {}, label), h('div', { class: 'seg', role: 'group', 'aria-label': label },
+    options.map(([v, t]) => button(t, () => { set(v); saveSettings(); refresh(); }, '', { 'aria-pressed': String(v === value) }))));
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: (e) => importCsv(e.target) });
   return h('div', { class: 'grid2' },
-    h('section', { class: 'panel stack' }, h('h2', {}, 'Intervall und Wochenziel'),
-      h('p', { class: 'muted small' }, 'mike5 wechselt alle fünf Wochen Sätze, Arbeits- und Pausenzeit. Trag hier dein aktuelles Intervall ein, der Timer läuft danach.'),
-      h('div', { class: 'fields' },
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Dein Eisenhorn und dein Ziel'),
+      seg('Stufen an deinem Gerät', s.half, [[false, 'Nur ganze'], [true, 'Auch halbe']], (v) => { s.half = v; }),
+      h('p', { class: 'small muted' }, 'Neuere Geräte rasten auch zwischen den Stufen ein, zum Beispiel bei S7,5.'),
+      number('Trainingstage pro Woche', s.goal, 1, 7, (n) => { s.goal = n; }),
+      h('p', { class: 'small muted' }, 'Die Einstellungen gelten für dein Konto auf diesem Gerät.')),
+    h('section', { class: 'panel stack' }, h('h2', {}, 'Intervall'),
+      seg('Sätze und Zeiten', s.mode, [['plan', 'Nach Jahresplan'], ['own', 'Eigene']], (v) => { s.mode = v; }),
+      s.mode === 'own' ? h('div', { class: 'fields' },
         number('Sätze', s.interval.sets, 1, L.MAX_SETS, (n) => { s.interval.sets = n; }),
         number('Arbeit in Sekunden', s.interval.work, 5, 600, (n) => { s.interval.work = n; }),
-        number('Pause in Sekunden', s.interval.rest, 0, 600, (n) => { s.interval.rest = n; })), total,
-      button('Timer starten', () => openTimer(s.interval, 'Intervall-Timer')),
-      h('div', { class: 'fields' },
-        h('label', { class: 'field' }, h('span', {}, 'Intervall begonnen am'), h('input', { type: 'date', value: s.cycleStart ?? '', onchange: (e) => { s.cycleStart = L.parseDate(e.target.value); saveSettings(); } })),
-        number('Trainingstage pro Woche', s.goal, 1, 7, (n) => { s.goal = n; })),
-      h('p', { class: 'small muted' }, 'Diese Einstellungen gelten nur auf diesem Gerät.')),
+        number('Pause in Sekunden', s.interval.rest, 0, 600, (n) => { s.interval.rest = n; }))
+        : h('div', { class: 'big5' }, Object.keys(TIMES).map(Number).map((n) => {
+          const t = s.times[n] ?? TIMES[n];
+          return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
+            h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? seconds(t) : 'Zeiten eintragen'));
+        })),
+      button('Timer starten', startTimer)),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Daten'),
       h('p', { class: 'muted small' }, 'Der Import zeigt dir erst, was er gefunden hat. Schon vorhandene Einträge überspringt er.'),
       h('div', { class: 'row' }, button('CSV importieren', () => file.click()), button('Meine Daten als CSV sichern', () => exportCsv(mine())), file),
@@ -578,7 +613,7 @@ function renderMore() {
       h('div', {}, h('dt', {}, 'Schnitt'), h('dd', {}, 'Durchschnittliche Last aller Sätze einer Übung, berechnet aus Kolben und Stufe.')),
       h('div', {}, h('dt', {}, '+ oder − kg'), h('dd', {}, 'Vergleich mit deinem vorherigen Training derselben Übung. Unter 0,2 kg Unterschied steht „Gehalten“.')),
       h('div', {}, h('dt', {}, 'Bestwert'), h('dd', {}, 'Dein schwerster Satz in dieser Übung bis zu diesem Tag.')),
-      h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. „Ist dran“ steht bei dem Bereich, der am längsten Pause hatte.'))),
+      h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. Satzzahl und Übungen wechseln alle fünf Kalenderwochen. Die App leitet den Plan aus Trainingstagebüchern der letzten Jahre ab. Weicht mike5 davon ab, gilt mike5.'))),
     h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: 'https://mike5.eisenhorn.com/', target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Konto'), h('p', { class: 'muted' }, `Angemeldet als ${me()}${app.account.isMaster ? ' (Master)' : ''}`),
       h('div', { class: 'row' }, button('Abmelden', () => { S.session.end(); location.reload(); }), h('a', { class: 'btn', href: 'https://paypal.me/zauberflo', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Projekt unterstützen')),
@@ -603,6 +638,8 @@ async function start() {
     app.team = S.local.get('myIronTeam', []).map(String);
     app.blocks = S.local.get(`eh_draft_${name}`, null)?.blocks ?? [];
     await loadAll();
+    // Wer schon halbe Stufen eingetragen hat, besitzt ein neueres Gerät
+    app.settings.half ??= L.usesHalfSteps(mine());
     document.getElementById('toasts').replaceChildren();
     renderShell();
   } catch (e) {
