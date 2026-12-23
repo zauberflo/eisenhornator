@@ -78,19 +78,22 @@ let main;
 
 function renderShell() {
   main = h('main', { class: 'stack' });
-  root.replaceChildren(h('div', { class: 'shell' },
+  // Nur .scroll bewegt sich. Das Menü steht daneben und braucht kein position: fixed, das
+  // auf iPhones beim Scrollen mitwandern kann.
+  root.replaceChildren(h('div', { class: 'frame' }, h('div', { class: 'scroll' }, h('div', { class: 'shell' },
     h('header', { class: 'top' }, h('h1', { class: 'brand' }, 'Eisenhornator'),
-      h('span', { class: 'who' }, me(), app.account.isMaster && ' (Master)')), main),
+      h('span', { class: 'who' }, me(), app.account.isMaster && ' (Master)')), main)),
   h('nav', { class: 'nav', 'aria-label': 'Bereiche' }, Object.entries(VIEWS).map(([id, [label]]) => h('button', {
     type: 'button', 'data-view': id, onclick: () => show(id),
-  }, icon(id), label))));
+  }, icon(id), label)))));
   show(app.view);
 }
+const toTop = () => { const el = document.querySelector('.scroll'); if (el) el.scrollTop = 0; };
 function show(view) {
   app.view = view;
   document.querySelectorAll('.nav button').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   refresh();
-  scrollTo(0, 0);
+  toTop();
   if (view === 'team') syncTeam().catch(() => {});
 }
 const refresh = () => main.replaceChildren(...[VIEWS[app.view][1]()].flat().filter(Boolean));
@@ -317,7 +320,7 @@ function renderTrain() {
     const { logs: saved, state } = await S.addLogs(logs);
     setLogs([...saved.map(enrich), ...app.logs]);
     const records = saved.filter((l) => app.notes.get(l.id)?.record);
-    app.blocks = []; saveDraft(); refresh(); scrollTo(0, 0);
+    app.blocks = []; saveDraft(); refresh(); toTop();
     toast(stateText(state, records.length ? `Gespeichert. Neuer Bestwert: ${records.map((r) => r.name).join(', ')}` : 'Training gespeichert.'));
   }), 'btn btn-primary btn-big btn-block');
   return [

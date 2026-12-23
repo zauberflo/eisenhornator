@@ -28,20 +28,22 @@ a { color: var(--blue); }
 .brand { font-weight: 900; font-stretch: 118%; font-style: oblique 10deg; letter-spacing: -.01em; }
 
 /* Rahmen */
-.shell { max-width: 1080px; margin: 0 auto; padding: calc(var(--st) + 1rem) calc(var(--sr) + 1rem) calc(var(--sb) + 6rem) calc(var(--sl) + 1rem); }
-/* Deckt den Bereich hinter Uhr und Akku ab, wenn Inhalt darunter durchscrollt */
-.shell::before { content: ''; position: fixed; inset: 0 0 auto; height: var(--st); background: var(--bg); z-index: 4; }
+.shell { max-width: 1080px; margin: 0 auto; padding: 1rem calc(var(--sr) + 1rem) 1.5rem calc(var(--sl) + 1rem); }
+.frame { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding-top: var(--st); }
+.scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html:has(.frame), body:has(.frame) { overflow: hidden; overscroll-behavior: none; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
 .top .brand { font-size: 1.35rem; }
 .top .who { color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; text-align: right; }
-.nav { position: fixed; inset: auto 0 0; z-index: 5; display: flex; background: var(--panel); border-top: 1px solid var(--line); padding: 0 var(--sr) var(--sb) var(--sl); }
+.nav { flex: none; display: flex; background: var(--panel); border-top: 1px solid var(--line); padding: 0 var(--sr) var(--sb) var(--sl); }
 .nav button { flex: 1; min-width: 0; display: grid; justify-items: center; gap: .15rem; padding: .6rem .1rem .5rem; border: 0; background: none; color: var(--muted); font-size: .75rem; font-weight: 600; }
 .nav button[aria-current] { color: var(--gold); }
 @media (max-width: 480px) { .hide-s { display: none; } }
 @media (min-width: 800px) {
-  html { scrollbar-gutter: stable; }
-  .shell { padding-bottom: calc(var(--sb) + 3rem); padding-top: calc(var(--st) + 5.5rem); }
-  .nav { inset: 0 0 auto; padding: var(--st) var(--sr) 0 var(--sl); border: 0; border-bottom: 1px solid var(--line); justify-content: center; }
+  .frame { padding-top: 0; }
+  .scroll { scrollbar-gutter: stable; }
+  .shell { padding-bottom: calc(var(--sb) + 3rem); padding-top: 1.75rem; }
+  .nav { order: -1; padding: var(--st) var(--sr) 0 var(--sl); border: 0; border-bottom: 1px solid var(--line); justify-content: center; }
   .nav button { flex: 0 0 auto; display: flex; align-items: center; gap: .5rem; padding: 1rem 1.1rem; font-size: .95rem; }
 }
 .stack { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
@@ -173,8 +175,9 @@ details.more > summary { cursor: pointer; color: var(--blue); font-weight: 600; 
 .dialog::backdrop { background: rgb(3 8 18 / .75); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem .6rem .75rem 1.1rem; border-bottom: 1px solid var(--line); }
 .dialog-body { padding: 1.1rem; overflow-y: auto; overscroll-behavior: contain; }
-.picker { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); }
-.picker-list { height: min(52dvh, 460px); overflow-y: auto; margin: 0 -1.1rem -1.1rem; }
+.dialog-body:has(> .picker) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.picker { display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
+.picker-list { flex: 0 1 460px; min-height: 0; overscroll-behavior: contain; overflow-y: auto; margin: 0 -1.1rem -1.1rem; }
 .picker-list h3 { padding: .75rem 1.1rem .25rem; font-size: .875rem; color: var(--muted); }
 .picker-list button { width: 100%; display: grid; grid-template-columns: 2.6rem 1fr auto; gap: .5rem; align-items: center; min-height: 52px; padding: .5rem 1.1rem; border: 0; background: none; text-align: left; border-top: 1px solid var(--line); }
 .picker-list button:hover, .picker-list button:focus-visible { background: var(--raised); outline-offset: -2px; }
