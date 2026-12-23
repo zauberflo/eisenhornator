@@ -2,7 +2,7 @@ import { GROUPS, MIKE5_URL, pageUrl } from './catalog.js';
 import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
-import { openTimer } from './timer.js';
+import { openTimer, testSound } from './timer.js';
 import { planFor, PLAN_GROUPS, TIMES } from './plan.js';
 
 const root = document.getElementById('root');
@@ -267,7 +267,7 @@ function askTimes(sets, then) {
 
 function startTimer() {
   const { sets, times } = currentInterval();
-  const run = () => openTimer({ sets, ...currentInterval().times }, app.blocks[0]?.name ?? plural(sets, 'Satz', 'Sätze'));
+  const run = () => openTimer({ sets, ...currentInterval().times }, app.blocks[0]?.name ?? plural(sets, 'Satz', 'Sätze'), app.settings.loud !== false);
   if (times) run(); else askTimes(sets, () => { refresh(); run(); });
 }
 
@@ -309,7 +309,7 @@ function filteredLogs() {
   return app.logs.filter((l) => (user === 'ALL' || l.userId === user)
     && (f.year === 'ALL' || l.date.slice(0, 4) === f.year)
     && (f.month === 'ALL' || l.date.slice(5, 7) === f.month)
-    && (f.group === 'ALL' || (f.group === 'NONE' ? !l.name : l.group === f.group))
+    && (f.group === 'ALL' || l.group === f.group)
     && (!text || l.exerciseId === text || l.name.toLowerCase().includes(text) || l.notes.toLowerCase().includes(text)));
 }
 
@@ -374,7 +374,6 @@ function renderHistory() {
   const f = app.filter;
   const years = [...new Set(app.logs.map((l) => l.date.slice(0, 4)).filter(Boolean))].sort().reverse();
   const people = [...new Set(app.logs.map((l) => l.userId))].sort();
-  const missing = app.logs.filter((l) => !l.name && (app.account.isMaster || l.userId === me())).length;
   const list = h('div', { class: 'stack' });
   const set = (k) => (v) => { f[k] = v; app.limit = 20; draw(); };
   function draw() {
@@ -392,22 +391,20 @@ function renderHistory() {
       h('div', { class: 'row between' }, h('span', { class: 'muted num' }, `${plural(logs.length, 'Übung', 'Übungen')} an ${plural(days.size, 'Tag', 'Tagen')}`),
         h('div', { class: 'row' }, button('Als CSV sichern', () => exportCsv(logs), 'btn-link'),
           active && button('Alle angezeigten löschen', () => removeMany(logs, days.size), 'btn-link'))),
-      h('div', { class: 'grid2' }, shown.map(([date, items], i) => h('details', { class: 'panel day', open: i < 2 || f.group === 'NONE' },
+      h('div', { class: 'grid2' }, shown.map(([date, items], i) => h('details', { class: 'panel day', open: i < 2 },
         h('summary', {}, h('b', {}, fmtDate(date)), h('span', { class: 'small muted' }, plural(items.length, 'Übung', 'Übungen'))),
         items.slice().reverse().map(entryCard),
         h('button', { type: 'button', class: 'btn-link row', onclick: () => copyDay(items) }, icon('repeat'), 'Heute wiederholen')))),
       days.size > shown.length ? button('Mehr anzeigen', () => { app.limit += 20; draw(); }, 'btn btn-block') : '');
   }
   draw();
-  return [missing > 0 && f.group !== 'NONE' && h('div', { class: 'hint row between' }, h('span', {}, `Bei ${plural(missing, 'Eintrag', 'Einträgen')} fehlt die Übung.`),
-    button('Ansehen', () => { Object.assign(f, { user: 'ALL', year: 'ALL', month: 'ALL', group: 'NONE', text: '' }); refresh(); }, 'btn')),
-  h('section', { class: 'panel stack' },
+  return [h('section', { class: 'panel stack' },
     h('input', { type: 'search', value: f.text, placeholder: 'Übung, Nummer oder Notiz suchen', 'aria-label': 'Verlauf durchsuchen', oninput: (e) => set('text')(e.target.value) }),
     h('div', { class: 'fields' },
       app.account.isMaster && select('Nutzer', f.user, [['ALL', 'Alle'], ...people.map((p) => [p, p])], set('user')),
       select('Jahr', f.year, [['ALL', 'Alle'], ...years.map((y) => [y, y])], set('year')),
       select('Monat', f.month, [['ALL', 'Alle'], ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m])], set('month')),
-      select('Bereich', f.group, [['ALL', 'Alle'], ...Object.entries(GROUPS).map(([id, g]) => [id, g.name]), ...(missing ? [['NONE', 'Übung fehlt']] : [])], set('group')))), list];
+      select('Bereich', f.group, [['ALL', 'Alle'], ...Object.entries(GROUPS).map(([id, g]) => [id, g.name])], set('group')))), list];
 }
 
 async function removeMany(logs, days) {
@@ -609,7 +606,9 @@ function renderMore() {
           return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
             h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? seconds(t) : 'Zeiten eintragen'));
         })),
-      button('Timer starten', startTimer)),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loud !== false, onchange: (e) => { s.loud = e.target.checked; saveSettings(); } }), 'Ton auch im Stummmodus'),
+      h('p', { class: 'small muted' }, 'Auf dem iPhone unterbricht das laufende Musik. Ohne Haken läuft die Musik weiter, im Stummmodus bleibt der Timer dann aber lautlos.'),
+      h('div', { class: 'row' }, button('Timer starten', startTimer), button('Ton testen', () => testSound(s.loud !== false)))),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Daten'),
       h('p', { class: 'muted small' }, 'Der Import zeigt dir erst, was er gefunden hat. Schon vorhandene Einträge überspringt er.'),
       h('div', { class: 'row' }, button('CSV importieren', () => file.click()), button('Meine Daten als CSV sichern', () => exportCsv(mine())), file),

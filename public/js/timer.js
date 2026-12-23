@@ -3,17 +3,50 @@
 import { h, button, dialog } from './ui.js';
 
 const LEAD = 10;
+const INFO = 10; // Sekunden vor jedem Beginn und Ende
 let audio;
-function beep(freq, ms = 150) {
+
+// Muss aus einem Tippen heraus laufen, sonst bleibt der Ton auf dem iPhone gesperrt.
+// "playback" klingt auch im Stummmodus, unterbricht dort aber laufende Musik.
+export function unlockSound(loud) {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = loud ? 'playback' : 'ambient';
+    audio ??= new AudioContext();
+    audio.resume();
+  } catch { audio = null; }
+}
+
+function beep(freq, ms = 150, delay = 0) {
   if (!audio) return;
+  const at = audio.currentTime + delay / 1000;
+  const end = at + ms / 1000;
   const o = audio.createOscillator();
   const g = audio.createGain();
+  o.type = 'triangle';
   o.frequency.value = freq;
-  g.gain.setValueAtTime(0.25, audio.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + ms / 1000);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(0.7, at + 0.01);
+  g.gain.setValueAtTime(0.7, Math.max(at + 0.01, end - 0.08));
+  g.gain.exponentialRampToValueAtTime(0.0001, end);
   o.connect(g).connect(audio.destination);
-  o.start();
-  o.stop(audio.currentTime + ms / 1000);
+  o.start(at);
+  o.stop(end);
+}
+
+const SOUND = {
+  info: () => { beep(660, 140); beep(880, 200, 180); navigator.vibrate?.([80, 60, 80]); },
+  pip: () => beep(880, 130),
+  work: () => { beep(1319, 600); navigator.vibrate?.(300); },
+  rest: () => { beep(587, 600); navigator.vibrate?.([100, 80, 100]); },
+  done: () => { beep(880, 250); beep(1175, 250, 250); beep(1568, 600, 500); navigator.vibrate?.([200, 100, 400]); },
+};
+
+// Hörprobe: Infosignal, drei Pieptöne, Start
+export function testSound(loud) {
+  unlockSound(loud);
+  SOUND.info();
+  [1000, 2000, 3000].forEach((d) => beep(880, 130, d));
+  beep(1319, 600, 4000);
 }
 
 export function phases({ sets, work, rest }) {
@@ -27,8 +60,8 @@ export function phases({ sets, work, rest }) {
 
 const LABEL = { lead: 'Bereit machen', work: 'Arbeit', rest: 'Pause' };
 
-export function openTimer(interval, title) {
-  try { audio ??= new AudioContext(); audio.resume(); } catch { audio = null; }
+export function openTimer(interval, title, loud = true) {
+  unlockSound(loud);
   const list = phases(interval);
   const total = list.reduce((s, p) => s + p.len, 0);
   let startedAt = Date.now();
@@ -60,7 +93,7 @@ export function openTimer(interval, title) {
     let i = 0;
     while (i < list.length && t >= acc + list[i].len) { acc += list[i].len; i++; }
     if (i >= list.length) {
-      if (current !== i) { beep(880, 250); setTimeout(() => beep(1175, 500), 250); navigator.vibrate?.([200, 100, 400]); }
+      if (current !== i) SOUND.done();
       current = i;
       clearInterval(loop);
       box.dataset.kind = 'done';
@@ -79,15 +112,18 @@ export function openTimer(interval, title) {
       phase.textContent = LABEL[p.kind];
       setInfo.textContent = p.kind === 'rest' ? `Als Nächstes Satz ${p.set} von ${interval.sets}` : `Satz ${p.set} von ${interval.sets}`;
       dots.querySelectorAll('i').forEach((d, n) => { d.className = n + 1 < p.set ? 'on' : n + 1 === p.set && p.kind === 'work' ? 'now' : ''; });
-      if (i > 0) { beep(p.kind === 'work' ? 1175 : 587, 400); navigator.vibrate?.(p.kind === 'work' ? 300 : [100, 80, 100]); }
-    } else if (left !== lastSecond && left <= 3 && !pausedAt) beep(784, 100);
+      SOUND[p.kind === 'lead' ? 'info' : p.kind]();
+    } else if (left !== lastSecond && !pausedAt) {
+      if (left <= 3) SOUND.pip();
+      else if (left <= INFO && lastSecond > INFO) SOUND.info();
+    }
     lastSecond = left;
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   }
   const loop = setInterval(tick, 200);
-  const wake = async () => { try { if (document.visibilityState === 'visible') lock = await navigator.wakeLock?.request('screen'); } catch { /* nicht verfügbar */ } };
+  const wake = async () => { try { if (document.visibilityState !== 'visible') return; audio?.resume(); lock = await navigator.wakeLock?.request('screen'); } catch { /* nicht verfügbar */ } };
   document.addEventListener('visibilitychange', wake);
   wake();
   tick();
-  dialog(title, box, { onclose: () => { clearInterval(loop); document.removeEventListener('visibilitychange', wake); lock?.release?.(); } });
+  dialog(title, box, { onclose: () => { clearInterval(loop); document.removeEventListener('visibilitychange', wake); lock?.release?.(); setTimeout(() => { if (!document.querySelector('.timer')) audio?.suspend(); }, 1500); } });
 }
