@@ -46,6 +46,17 @@ html:has(.frame), body:has(.frame) { overflow: hidden; overscroll-behavior: none
   .nav { order: -1; padding: var(--st) var(--sr) 0 var(--sl); border: 0; border-bottom: 1px solid var(--line); justify-content: center; }
   .nav button { flex: 0 0 auto; display: flex; align-items: center; gap: .5rem; padding: 1rem 1.1rem; font-size: .95rem; }
 }
+/* iPhone Duo: Navigation in der seitlichen Systemleiste, unterhalb von Uhr und Akku */
+.probe { position: fixed; inset: 0; visibility: hidden; pointer-events: none; padding: 0 var(--sr) 0 var(--sl); }
+[data-rail] .frame { flex-direction: row; padding-top: 0; }
+[data-rail] .scroll { min-width: 0; margin-top: var(--st); }
+[data-rail=right] .scroll { --sr: 0px; }
+[data-rail=left] .scroll { --sl: 0px; }
+[data-rail] .shell { padding-bottom: calc(var(--sb) + 1.5rem); }
+[data-rail] .nav { order: 0; width: var(--sr); flex-direction: column; justify-content: space-evenly; border: 0; padding: 160px 2px calc(var(--sb) + 6px); }
+[data-rail=left] .nav { order: -1; width: var(--sl); }
+[data-rail] .nav button { flex: 0 1 60px; display: grid; align-content: center; gap: .2rem; padding: 0; border-radius: 16px; font-size: .75rem; }
+[data-rail] .nav button[aria-current] { background: var(--raised); }
 .stack { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .panel { background: var(--panel); border-radius: var(--r); padding: 1.1rem; }
 .panel > h2 { margin-bottom: .75rem; }
@@ -169,8 +180,8 @@ details.more > summary { cursor: pointer; color: var(--blue); font-weight: 600; 
 .meter i { height: 10px; border-radius: 0 4px 4px 0; background: var(--blue); }
 
 /* Dialoge */
-.dialog { width: min(100% - 1.5rem - 2 * max(var(--sl), var(--sr)), 460px); max-height: min(92dvh, 100dvh - 1rem - 2 * max(var(--st), var(--sb)), 860px); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); overflow: hidden; }
-.dialog-wide { width: min(100% - 1.5rem - 2 * max(var(--sl), var(--sr)), 620px); }
+.dialog { inset-inline: var(--sl) var(--sr); width: min(100% - 1.5rem - var(--sl) - var(--sr), 460px); max-height: min(92dvh, 100dvh - 1rem - 2 * max(var(--st), var(--sb)), 860px); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); overflow: hidden; }
+.dialog-wide { width: min(100% - 1.5rem - var(--sl) - var(--sr), 620px); }
 .dialog[open] { display: flex; flex-direction: column; }
 .dialog::backdrop { background: rgb(3 8 18 / .75); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem .6rem .75rem 1.1rem; border-bottom: 1px solid var(--line); }
@@ -200,8 +211,9 @@ details.more > summary { cursor: pointer; color: var(--blue); font-weight: 600; 
 .timer-dots .on { background: var(--gold); } .timer-dots .now { background: var(--text); }
 
 .help { display: grid; gap: .75rem; } .help dl { margin: 0; display: grid; gap: .6rem; } .help dt { font-weight: 700; } .help dd { margin: 0; color: var(--muted); }
-#toasts { position: fixed; z-index: 50; margin: 0; width: auto; height: auto; inset: auto 0; overflow: visible; bottom: calc(var(--sb) + 5.25rem); display: grid; justify-items: center; gap: .5rem; pointer-events: none; padding: 0 1rem; border: 0; background: none; color: inherit; }
+#toasts { position: fixed; z-index: 50; margin: 0; width: auto; height: auto; inset: auto var(--sr) auto var(--sl); overflow: visible; bottom: calc(var(--sb) + 5.25rem); display: grid; justify-items: center; gap: .5rem; pointer-events: none; padding: 0 1rem; border: 0; background: none; color: inherit; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 1rem; max-width: 460px; padding: .75rem 1rem; border-radius: 12px; background: var(--text); color: #0a1428; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .4); }
 .toast-error { background: #ffd9d6; color: #5a0f0b; }
 .toast-action { border: 0; background: none; color: #1c4f9c; font-weight: 700; min-height: 32px; }
 @media (min-width: 800px) { #toasts { bottom: calc(var(--sb) + 1.5rem); } }
+[data-rail] #toasts { bottom: calc(var(--sb) + 1.5rem); }

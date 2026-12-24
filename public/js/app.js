@@ -824,6 +824,19 @@ async function start() {
   }
 }
 
+// iPhone Duo: Das System hält auf einer Seite eine Leiste mit Uhr und Kamera frei, dorthin zieht die Navigation um.
+// Meldet iOS keine Leiste oder ist das Fenster zu niedrig, bleibt sie, wo sie ist.
+const probe = h('div', { class: 'probe' });
+document.body.append(probe);
+function placeNav() {
+  const { paddingLeft, paddingRight } = getComputedStyle(probe);
+  const left = parseFloat(paddingLeft), right = parseFloat(paddingRight);
+  if (innerHeight < 520 || Math.abs(right - left) < 60) delete document.documentElement.dataset.rail;
+  else document.documentElement.dataset.rail = right > left ? 'right' : 'left';
+}
+placeNav();
+new ResizeObserver(placeNav).observe(probe);
+
 start();
 // Bleibt die App über Mitternacht offen, springt der Trainingstag auf heute
 let openedOn = L.isoDate();
