@@ -37,7 +37,7 @@ export function profileFor(sets, own) {
   const t = own === undefined ? base : own;
   if (!t) return null;
   const same = base && t.work === base.work && t.rest === base.rest;
-  return { work: t.work, rest: t.rest, late: t.late ?? (same ? base.late : null) ?? t.rest };
+  return { work: t.work, rest: t.rest, late: t.late ?? (same ? base.late : null) ?? t.rest, lateFrom: t.lateFrom ?? LATE_FROM };
 }
 
 // Zeiten, die gerade gelten: in der Form, die Timer und Einträge brauchen
@@ -69,5 +69,5 @@ export function planFor(iso) {
   const next = index === BLOCKS.length - 1 ? weekStart(isoDate(new Date(year + 1, 0, 4)))
     : addDays(weekStart(isoDate(new Date(year, 0, 4))), (index + 1) * 35);
   const blockWeek = week - index * 5;
-  return { ...BLOCKS[index], block: index + 1, week, blockWeek, late: blockWeek >= LATE_FROM, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
+  return { ...BLOCKS[index], block: index + 1, week, blockWeek, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
 }

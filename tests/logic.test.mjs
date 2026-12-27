@@ -109,7 +109,7 @@ test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(p('2027-01-04'), [1, 6, '2027-02-08']);
 });
 test('Pausenreduzierung ab Woche 4, eigene Zeiten haben Vorrang', () => {
-  const at = (d, own) => { const p = planFor(d); return timesFor(profileFor(p.sets, own), p.late); };
+  const at = (d, own) => { const p = planFor(d); const profile = profileFor(p.sets, own); return timesFor(profile, p.blockWeek >= profile?.lateFrom); };
   assert.deepEqual(at('2027-01-04'), { work: 30, rest: 50 });
   assert.deepEqual(at('2027-01-24'), { work: 30, rest: 50 });
   assert.deepEqual(at('2027-01-25'), { work: 30, rest: 40 });
@@ -122,6 +122,8 @@ test('Pausenreduzierung ab Woche 4, eigene Zeiten haben Vorrang', () => {
   assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 50 }).rest, 50);
   assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 0 }).rest, 0);
   assert.equal(at('2027-01-25', null), null);
+  const early = { work: 30, rest: 50, late: 35, lateFrom: 2 };
+  assert.deepEqual([at('2027-01-04', early).rest, at('2027-01-11', early).rest], [50, 35]);
 });
 test('Eigene Intervalle: Name, Pausenreduzierung, Wochen ab Start', () => {
   const i = ownInterval({ sets: '7', work: '45', rest: '60', late: '35', lateFrom: '3' });

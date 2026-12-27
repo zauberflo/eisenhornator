@@ -29,10 +29,10 @@ function currentInterval(date = app.date) {
   const own = app.settings.intervals.find((i) => i.id === app.settings.active);
   const plan = planFor(date);
   const run = own
-    ? { own, sets: own.sets, profile: profileFor(own.sets, own), week: intervalWeek(own.start, date), lateFrom: own.lateFrom, key: `${own.id}|${own.start}` }
-    : { sets: plan.sets, profile: profileFor(plan.sets, app.settings.times[plan.sets]), week: plan.blockWeek, lateFrom: LATE_FROM, key: plan.next };
+    ? { own, sets: own.sets, profile: profileFor(own.sets, own), week: intervalWeek(own.start, date), key: `${own.id}|${own.start}` }
+    : { sets: plan.sets, profile: profileFor(plan.sets, app.settings.times[plan.sets]), week: plan.blockWeek, key: plan.next };
   // Verkürzt wird von selbst, von Hand umschaltbar. Gemerkt wird nur die Abweichung.
-  const late = run.week >= run.lateFrom;
+  const late = run.profile != null && run.week >= run.profile.lateFrom;
   const pick = app.settings.restPick;
   const short = pick?.key === run.key ? pick.short : late;
   return { ...run, late, short, times: timesFor(run.profile, short) };
@@ -48,7 +48,8 @@ function timesOf(l) {
   if (l.isExtra) return null;
   const sets = l.levels.length;
   const plan = l.date ? planFor(l.date) : null;
-  return timesFor(profileFor(sets, app.settings.times[sets]), plan?.sets === sets && plan.late);
+  const profile = profileFor(sets, app.settings.times[sets]);
+  return timesFor(profile, plan?.sets === sets && plan.blockWeek >= profile?.lateFrom);
 }
 const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
@@ -285,16 +286,17 @@ function weekPanel() {
 }
 
 const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
-const bothRests = (p, from = LATE_FROM) => (p.late === p.rest ? seconds(p) : `${seconds(p)}, ab Woche ${from} nur ${p.late} s Pause`);
+const bothRests = (p) => (p.late === p.rest ? seconds(p) : `${seconds(p)}, ab Woche ${p.lateFrom} nur ${p.late} s Pause`);
 
-// Umschalter zwischen normaler und verkürzter Pause, nur wenn es zwei verschiedene gibt
+// Umschalter zwischen normaler und verkürzter Pause. Ohne verkürzte Pause ein Weg, sie einzutragen.
 function restSwitch(interval) {
-  const { profile, short, late, week, lateFrom, own } = interval;
-  if (!profile || profile.late === profile.rest) return null;
+  const { profile, short, late, week, own } = interval;
+  if (!profile) return null;
+  if (profile.late === profile.rest) return h('p', { class: 'small', style: 'margin:0 0 .8rem' }, h('span', { class: 'muted' }, 'Keine Pausenverkürzung. '), button('Eintragen', () => adjust(interval), 'btn-link inline'));
   return h('div', { class: 'field', style: 'margin-bottom:.8rem' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Pause' },
     [[false, `Pause ${profile.rest} s`], [true, `Verkürzt ${profile.late} s`]].map(([v, t]) => button(t, () => pickRest(interval, v), '', { 'aria-pressed': String(v === short) }))),
   h('p', { class: 'small muted' }, short !== late ? `Von Hand gewählt, gilt bis zum Ende dieses ${own ? 'Intervalls' : 'Blocks'}.`
-    : `Woche ${Math.max(1, week)} im ${own ? 'Intervall' : 'Block'}. ${late ? 'Die Pause ist jetzt verkürzt.' : `Ab Woche ${lateFrom} verkürzt sich die Pause von selbst.`}`));
+    : `Woche ${Math.max(1, week)} im ${own ? 'Intervall' : 'Block'}. ${late ? 'Die Pause ist jetzt verkürzt.' : `Ab Woche ${profile.lateFrom} verkürzt sich die Pause von selbst.`}`));
 }
 
 function planPanel() {
@@ -313,7 +315,7 @@ function planPanel() {
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
     h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, own && `${intervalName(own)}: `, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times) : 'Zeiten fehlen'),
     h('div', { class: 'row small', style: 'margin:0 0 .8rem' },
-      button(times ? 'Anpassen' : 'Zeiten eintragen', () => (own ? editInterval(own) : askTimes(sets, refresh)), 'btn-link inline'),
+      button(times ? 'Anpassen' : 'Zeiten eintragen', () => adjust(interval), 'btn-link inline'),
       button('Wechseln', chooseInterval, 'btn-link inline')),
     restSwitch(interval),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
@@ -325,6 +327,8 @@ function planPanel() {
     h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
 }
 
+const adjust = ({ own, sets }) => (own ? editInterval(own) : askTimes(sets, refresh));
+
 // Fragt Arbeits- und Pausenzeit für eine Satzzahl einmal ab und merkt sie sich.
 function askTimes(sets, then) {
   const saved = app.settings.times[sets];
@@ -334,15 +338,17 @@ function askTimes(sets, then) {
   const rest = input(old?.rest, 0);
   const late = input(old && old.late !== old.rest ? old.late : '', 0);
   late.required = false;
-  late.placeholder = 'wie oben';
+  late.placeholder = 'keine';
+  const from = input(old?.lateFrom ?? LATE_FROM, 1);
+  from.max = 8; // längster Block: KW 46 bis 53
   const d = dialog(`Intervall mit ${sets} Sätzen`, h('form', { class: 'stack', onsubmit: (e) => {
     e.preventDefault();
-    app.settings.times[sets] = { work: Number(work.value), rest: Number(rest.value), late: Number(late.value === '' ? rest.value : late.value) };
+    app.settings.times[sets] = { work: Number(work.value), rest: Number(rest.value), late: Number(late.value === '' ? rest.value : late.value), lateFrom: Number(from.value) };
     saveSettings(); d.close(); then();
   } }, h('p', { class: 'muted' }, 'Die Zeiten stehen beim Intervall-Timer in mike5. Einmal eingetragen, merkt sich die App sie auch für das nächste Mal.'),
-  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Arbeit in Sekunden'), work), h('label', { class: 'field' }, h('span', {}, 'Pause in Sekunden'), rest),
-    h('label', { class: 'field' }, h('span', {}, `Pause ab Woche ${LATE_FROM}`), late)),
-  h('p', { class: 'small muted' }, `Ab Woche ${LATE_FROM} eines Blocks verkürzt das Steigerungsintervall die Pause. Leer heißt: Die Pause bleibt gleich.`),
+  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Arbeit in Sekunden'), work), h('label', { class: 'field' }, h('span', {}, 'Pause in Sekunden'), rest)),
+  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Verkürzte Pause in Sekunden'), late), h('label', { class: 'field' }, h('span', {}, 'Verkürzt ab Woche'), from)),
+  h('p', { class: 'small muted' }, 'Die Wochen zählen ab Beginn des Blocks. Ohne verkürzte Pause bleibt die Pause immer gleich.'),
   h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Zeiten speichern'),
   profileFor(sets, saved) && button('Zeiten löschen', () => {
     app.settings.times[sets] = null;
@@ -371,7 +377,7 @@ function intervalList(done = () => {}) {
     edit && iconButton('edit', `${title} bearbeiten`, () => { done(); editInterval(edit); }));
   return h('div', { class: 'stack' }, h('div', { class: 'big5' },
     row(null, 'Nach Jahresplan', 'Satzzahl wechselt alle fünf Wochen'),
-    intervals.map((i) => row(i.id, intervalName(i), `${plural(i.sets, 'Satz', 'Sätze')}, ${bothRests(profileFor(i.sets, i), i.lateFrom)}`, i))),
+    intervals.map((i) => row(i.id, intervalName(i), `${plural(i.sets, 'Satz', 'Sätze')}, ${bothRests(profileFor(i.sets, i))}`, i))),
   button('Intervall anlegen', () => { done(); editInterval(); }));
 }
 
