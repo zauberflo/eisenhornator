@@ -113,6 +113,7 @@ input[type=checkbox] { width: 1.25rem; height: 1.25rem; accent-color: var(--gold
 .big5 .big5-row button, .picker-list .pick-row button { flex: 1; min-width: 0; border-top: 0; }
 .guide { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; font-weight: 600; text-decoration: none; }
 .pick-row .icon-btn { margin-right: .4rem; }
+.big5 .big5-row .icon-btn { flex: none; justify-content: center; }
 .big5 .grow { flex: 1; min-width: 0; } .big5 .day-name { width: 1.6rem; }
 .btn-link.inline { min-height: 0; padding: 0; }
 .big5 button:first-child { border-top: 0; }

@@ -18,9 +18,42 @@ export const BLOCKS = [
   { sets: 4, ex: ['25', null, '7', '6', '47'] },
 ];
 
-// Arbeits- und Pausenzeit je Satzzahl in Sekunden. Öffentlich belegt ist nur 4 × 50/80.
+// Arbeits- und Pausenzeit je Satzzahl in Sekunden. late ist die verkürzte Pause im
+// Steigerungsintervall ab Woche 4, guide die Anleitung von Eisenhorn.
 // Fehlende Zeiten trägt jede Person einmal in der App ein, oder hier für alle.
-export const TIMES = { 3: null, 4: { work: 50, rest: 80 }, 5: null, 6: null, 8: null };
+export const TIMES = {
+  3: null,
+  4: { work: 50, rest: 80 },
+  5: null,
+  6: { work: 30, rest: 50, late: 40, guide: 'https://eisenhorn.com/de-at/training/intervall/intervall-6-30-50/' },
+  8: null,
+};
+export const LATE_FROM = 4;
+
+// Zeiten einer Satzzahl mit beiden Pausen. own sind selbst eingetragene Zeiten, null heißt gelöscht. Fehlt dort
+// die verkürzte Pause, gilt die von Eisenhorn nur, wenn auch die übrigen Zeiten passen.
+export function profileFor(sets, own) {
+  const base = TIMES[sets];
+  const t = own === undefined ? base : own;
+  if (!t) return null;
+  const same = base && t.work === base.work && t.rest === base.rest;
+  return { work: t.work, rest: t.rest, late: t.late ?? (same ? base.late : null) ?? t.rest };
+}
+
+// Zeiten, die gerade gelten: in der Form, die Timer und Einträge brauchen
+export const timesFor = (profile, short) => profile && { work: profile.work, rest: short ? profile.late : profile.rest };
+
+// Selbst angelegtes Intervall aus Formularwerten. Ohne verkürzte Pause ist late gleich rest.
+export function ownInterval({ id, name, sets, work, rest, late, lateFrom, start }) {
+  return {
+    id: id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+    name: String(name ?? '').trim(), sets: Number(sets), work: Number(work), rest: Number(rest),
+    late: late === '' || late == null ? Number(rest) : Number(late), lateFrom: Number(lateFrom || LATE_FROM), start: start ?? null,
+  };
+}
+export const intervalName = (i) => i.name || `${i.sets}-${i.work}-${i.rest}`;
+// Woche seit dem Start, beginnend mit 1
+export const intervalWeek = (start, iso) => (start ? Math.round((fromIso(weekStart(iso)) - fromIso(weekStart(start))) / 6048e5) + 1 : 1);
 
 export function isoWeek(iso) {
   const thursday = fromIso(addDays(weekStart(iso), 3));
@@ -35,5 +68,6 @@ export function planFor(iso) {
   // Block 10 läuft bis zum Jahresende weiter (KW 51 bis 53)
   const next = index === BLOCKS.length - 1 ? weekStart(isoDate(new Date(year + 1, 0, 4)))
     : addDays(weekStart(isoDate(new Date(year, 0, 4))), (index + 1) * 35);
-  return { ...BLOCKS[index], block: index + 1, week, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
+  const blockWeek = week - index * 5;
+  return { ...BLOCKS[index], block: index + 1, week, blockWeek, late: blockWeek >= LATE_FROM, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
 }

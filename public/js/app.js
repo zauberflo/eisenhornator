@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
-import { planFor, PLAN_GROUPS, TIMES } from './plan.js';
+import { planFor, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -11,7 +11,7 @@ const app = {
   blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
   limit: 20, progressKey: null, progressMode: 'kg', teamRange: '30', teamCode: null,
 };
-const DEFAULTS = { goal: 5, mode: 'plan', interval: { sets: 4, work: 50, rest: 80 }, times: {}, half: null };
+const DEFAULTS = { goal: 5, active: null, times: {}, half: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
 const de = (n, digits = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
@@ -22,16 +22,34 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const me = () => app.account.name;
 const mine = () => app.logs.filter((l) => l.userId === me());
 const step = () => (app.settings.half ? 0.5 : 1);
-// Aktuelles Intervall: aus dem Jahresplan oder selbst eingestellt. times fehlt, solange
-// Arbeits- und Pausenzeit für diese Satzzahl nicht bekannt sind.
+// Aktuelles Intervall: aus dem Jahresplan oder ein selbst angelegtes. times fehlt, solange
+// Arbeits- und Pausenzeit für diese Satzzahl nicht bekannt sind. key steht für einen
+// Durchlauf des Intervalls, week für die Woche darin.
 function currentInterval(date = app.date) {
-  if (app.settings.mode === 'own') { const { sets, work, rest } = app.settings.interval; return { sets, times: { work, rest } }; }
-  const { sets } = planFor(date);
-  return { sets, times: app.settings.times[sets] ?? TIMES[sets] };
+  const own = app.settings.intervals.find((i) => i.id === app.settings.active);
+  const plan = planFor(date);
+  const run = own
+    ? { own, sets: own.sets, profile: profileFor(own.sets, own), week: intervalWeek(own.start, date), lateFrom: own.lateFrom, key: `${own.id}|${own.start}` }
+    : { sets: plan.sets, profile: profileFor(plan.sets, app.settings.times[plan.sets]), week: plan.blockWeek, lateFrom: LATE_FROM, key: plan.next };
+  // Verkürzt wird von selbst, von Hand umschaltbar. Gemerkt wird nur die Abweichung.
+  const late = run.week >= run.lateFrom;
+  const pick = app.settings.restPick;
+  const short = pick?.key === run.key ? pick.short : late;
+  return { ...run, late, short, times: timesFor(run.profile, short) };
+}
+function pickRest({ key, late }, short) {
+  app.settings.restPick = short === late ? null : { key, short };
+  saveSettings(); refresh();
 }
 // Zeiten eines Eintrags: gespeichert, sonst aus dem Profil der Satzzahl. Zusatzübungen
 // laufen meist ohne Timer und haben deshalb keine.
-const timesOf = (l) => (l.work ? l : l.isExtra ? null : app.settings.times[l.levels.length] ?? TIMES[l.levels.length] ?? null);
+function timesOf(l) {
+  if (l.work) return l;
+  if (l.isExtra) return null;
+  const sets = l.levels.length;
+  const plan = l.date ? planFor(l.date) : null;
+  return timesFor(profileFor(sets, app.settings.times[sets]), plan?.sets === sets && plan.late);
+}
 const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
@@ -267,10 +285,24 @@ function weekPanel() {
 }
 
 const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
+const bothRests = (p, from = LATE_FROM) => (p.late === p.rest ? seconds(p) : `${seconds(p)}, ab Woche ${from} nur ${p.late} s Pause`);
+
+// Umschalter zwischen normaler und verkürzter Pause, nur wenn es zwei verschiedene gibt
+function restSwitch(interval) {
+  const { profile, short, late, week, lateFrom, own } = interval;
+  if (!profile || profile.late === profile.rest) return null;
+  return h('div', { class: 'field', style: 'margin-bottom:.8rem' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Pause' },
+    [[false, `Pause ${profile.rest} s`], [true, `Verkürzt ${profile.late} s`]].map(([v, t]) => button(t, () => pickRest(interval, v), '', { 'aria-pressed': String(v === short) }))),
+  h('p', { class: 'small muted' }, short !== late ? `Von Hand gewählt, gilt bis zum Ende dieses ${own ? 'Intervalls' : 'Blocks'}.`
+    : `Woche ${Math.max(1, week)} im ${own ? 'Intervall' : 'Block'}. ${late ? 'Die Pause ist jetzt verkürzt.' : `Ab Woche ${lateFrom} verkürzt sich die Pause von selbst.`}`));
+}
 
 function planPanel() {
   const plan = planFor(app.date);
-  const { sets, times } = currentInterval();
+  const interval = currentInterval();
+  const { sets, times, own } = interval;
+  const nextTimes = profileFor(plan.nextSets, app.settings.times[plan.nextSets]);
+  const guide = !own && TIMES[sets]?.guide;
   const monday = L.weekStart(app.date);
   const logs = mine().filter((l) => l.date && L.weekStart(l.date) === monday);
   const rows = PLAN_GROUPS.map((g, i) => {
@@ -279,29 +311,102 @@ function planPanel() {
   });
   const next = rows.find((r) => r.day === app.date && !r.done) ?? rows.find((r) => !r.done);
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
-    h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times)
-      : button('Zeiten eintragen', () => askTimes(sets, refresh), 'btn-link inline')),
+    h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, own && `${intervalName(own)}: `, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times) : 'Zeiten fehlen'),
+    h('div', { class: 'row small', style: 'margin:0 0 .8rem' },
+      button(times ? 'Anpassen' : 'Zeiten eintragen', () => (own ? editInterval(own) : askTimes(sets, refresh)), 'btn-link inline'),
+      button('Wechseln', chooseInterval, 'btn-link inline')),
+    restSwitch(interval),
+    guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
     h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
       h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
-    h('p', { class: 'small muted', style: 'margin-top:.6rem' }, `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen.`),
+    h('p', { class: 'small muted', style: 'margin-top:.6rem' }, own ? `Ab ${shortDate(plan.next)} neuer Block mit anderen Übungen. Dein Intervall bleibt.` : `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen${nextTimes ? `: ${bothRests(nextTimes)}` : ''}.`),
     h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
 }
 
 // Fragt Arbeits- und Pausenzeit für eine Satzzahl einmal ab und merkt sie sich.
 function askTimes(sets, then) {
-  const old = app.settings.times[sets] ?? TIMES[sets];
+  const saved = app.settings.times[sets];
+  const old = profileFor(sets, saved ?? undefined); // gelöscht: Vorgabe zum Übernehmen zeigen
   const input = (value, min) => h('input', { type: 'number', inputmode: 'numeric', min, max: 600, required: true, value: value ?? '' });
   const work = input(old?.work, 5);
   const rest = input(old?.rest, 0);
+  const late = input(old && old.late !== old.rest ? old.late : '', 0);
+  late.required = false;
+  late.placeholder = 'wie oben';
   const d = dialog(`Intervall mit ${sets} Sätzen`, h('form', { class: 'stack', onsubmit: (e) => {
     e.preventDefault();
-    app.settings.times[sets] = { work: Number(work.value), rest: Number(rest.value) };
+    app.settings.times[sets] = { work: Number(work.value), rest: Number(rest.value), late: Number(late.value === '' ? rest.value : late.value) };
     saveSettings(); d.close(); then();
   } }, h('p', { class: 'muted' }, 'Die Zeiten stehen beim Intervall-Timer in mike5. Einmal eingetragen, merkt sich die App sie auch für das nächste Mal.'),
-  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Arbeit in Sekunden'), work), h('label', { class: 'field' }, h('span', {}, 'Pause in Sekunden'), rest)),
-  h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Zeiten speichern')));
+  h('div', { class: 'fields' }, h('label', { class: 'field' }, h('span', {}, 'Arbeit in Sekunden'), work), h('label', { class: 'field' }, h('span', {}, 'Pause in Sekunden'), rest),
+    h('label', { class: 'field' }, h('span', {}, `Pause ab Woche ${LATE_FROM}`), late)),
+  h('p', { class: 'small muted' }, `Ab Woche ${LATE_FROM} eines Blocks verkürzt das Steigerungsintervall die Pause. Leer heißt: Die Pause bleibt gleich.`),
+  h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Zeiten speichern'),
+  profileFor(sets, saved) && button('Zeiten löschen', () => {
+    app.settings.times[sets] = null;
+    saveSettings(); d.close(); refresh();
+    toast('Zeiten gelöscht.', { action: 'Rückgängig', onAction: () => {
+      if (saved) app.settings.times[sets] = saved; else delete app.settings.times[sets];
+      saveSettings(); refresh();
+    } });
+  }, 'btn btn-block')));
+}
+
+// Startet ein eigenes Intervall in der laufenden Woche, null geht zurück zum Jahresplan
+function activate(id) {
+  const own = app.settings.intervals.find((i) => i.id === id);
+  if (own && app.settings.active !== id) own.start = L.weekStart(L.isoDate());
+  app.settings.active = own ? id : null;
+  saveSettings(); refresh();
+}
+
+function intervalList(done = () => {}) {
+  const { intervals, active } = app.settings;
+  const row = (id, title, text, edit) => h('div', { class: 'big5-row' },
+    h('button', { type: 'button', 'aria-pressed': String(id === active), onclick: () => { activate(id); done(); } },
+      h('span', { class: 'grow' }, h('b', {}, title), h('br'), h('span', { class: 'small muted num' }, text)),
+      h('span', { class: 'small next' }, id === active ? 'aktiv' : '')),
+    edit && iconButton('edit', `${title} bearbeiten`, () => { done(); editInterval(edit); }));
+  return h('div', { class: 'stack' }, h('div', { class: 'big5' },
+    row(null, 'Nach Jahresplan', 'Satzzahl wechselt alle fünf Wochen'),
+    intervals.map((i) => row(i.id, intervalName(i), `${plural(i.sets, 'Satz', 'Sätze')}, ${bothRests(profileFor(i.sets, i), i.lateFrom)}`, i))),
+  button('Intervall anlegen', () => { done(); editInterval(); }));
+}
+
+function chooseInterval() {
+  const d = dialog('Intervall wählen', intervalList(() => d.close()));
+}
+
+// Legt ein eigenes Intervall an oder ändert es
+function editInterval(old) {
+  const input = (value, min, max, attrs = {}) => h('input', { type: 'number', inputmode: 'numeric', min, max, required: true, value: value ?? '', ...attrs });
+  const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+  const name = h('input', { maxlength: 40, value: old?.name ?? '', placeholder: 'zum Beispiel 6-30-50' });
+  const sets = input(old?.sets, 1, L.MAX_SETS);
+  const work = input(old?.work, 5, 600);
+  const rest = input(old?.rest, 0, 600);
+  const late = input(old && old.late !== old.rest ? old.late : '', 0, 600, { required: false, placeholder: 'keine' });
+  const from = input(old?.lateFrom ?? LATE_FROM, 1, 52);
+  const d = dialog(old ? 'Intervall bearbeiten' : 'Intervall anlegen', h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    const next = ownInterval({ ...old, name: name.value, sets: sets.value, work: work.value, rest: rest.value, late: late.value, lateFrom: from.value });
+    const s = app.settings;
+    s.intervals = old ? s.intervals.map((i) => (i.id === old.id ? next : i)) : [...s.intervals, next];
+    d.close();
+    if (old) { saveSettings(); refresh(); } else activate(next.id);
+    toast(old ? 'Intervall geändert.' : 'Intervall angelegt und aktiv.');
+  } }, field('Name (freiwillig)', name),
+  h('div', { class: 'fields' }, field('Sätze', sets), field('Arbeit in Sekunden', work), field('Pause in Sekunden', rest)),
+  h('div', { class: 'fields' }, field('Verkürzte Pause in Sekunden', late), field('Verkürzt ab Woche', from)),
+  h('p', { class: 'small muted' }, 'Die Wochen zählen ab dem Tag, an dem du das Intervall auswählst. Ohne verkürzte Pause bleibt die Pause immer gleich.'),
+  h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Intervall speichern'),
+  old && button('Intervall löschen', () => {
+    app.settings.intervals = app.settings.intervals.filter((i) => i.id !== old.id);
+    d.close(); activate(app.settings.active === old.id ? null : app.settings.active);
+    toast('Intervall gelöscht.', { action: 'Rückgängig', onAction: () => { app.settings.intervals = [...app.settings.intervals, old]; saveSettings(); refresh(); } });
+  }, 'btn btn-block')));
 }
 
 function startTimer() {
@@ -757,16 +862,13 @@ function renderMore() {
       number('Trainingstage pro Woche', s.goal, 1, 7, (n) => { s.goal = n; }),
       h('p', { class: 'small muted' }, 'Die Einstellungen gelten für dein Konto auf diesem Gerät.')),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Intervall'),
-      seg('Sätze und Zeiten', s.mode, [['plan', 'Nach Jahresplan'], ['own', 'Eigene']], (v) => { s.mode = v; }),
-      s.mode === 'own' ? h('div', { class: 'fields' },
-        number('Sätze', s.interval.sets, 1, L.MAX_SETS, (n) => { s.interval.sets = n; }),
-        number('Arbeit in Sekunden', s.interval.work, 5, 600, (n) => { s.interval.work = n; }),
-        number('Pause in Sekunden', s.interval.rest, 0, 600, (n) => { s.interval.rest = n; }))
-        : h('div', { class: 'big5' }, Object.keys(TIMES).map(Number).map((n) => {
-          const t = s.times[n] ?? TIMES[n];
-          return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
-            h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? seconds(t) : 'Zeiten eintragen'));
-        })),
+      intervalList(),
+      h('h3', {}, 'Zeiten im Jahresplan'),
+      h('div', { class: 'big5' }, Object.keys(TIMES).map(Number).map((n) => {
+        const t = profileFor(n, s.times[n]);
+        return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
+          h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? bothRests(t) : 'Zeiten eintragen'));
+      })),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loud !== false, onchange: (e) => { s.loud = e.target.checked; saveSettings(); } }), 'Ton auch im Stummmodus'),
       h('p', { class: 'small muted' }, 'Auf dem iPhone unterbricht das laufende Musik. Ohne Haken läuft die Musik weiter, im Stummmodus bleibt der Timer dann aber lautlos.'),
       h('div', { class: 'row' }, button('Timer starten', startTimer), button('Ton testen', () => testSound(s.loud !== false)))),
@@ -803,7 +905,15 @@ async function start() {
     app.account = account;
     app.catalog = catalog;
     app.settings = { ...DEFAULTS, ...S.local.get(`eh_settings_${name}`, {}) };
-    app.settings.interval = { ...DEFAULTS.interval, ...app.settings.interval };
+    // Bis Version 12 gab es genau ein eigenes Intervall. Es wandert in die neue Liste.
+    if (!app.settings.intervals) {
+      const { mode, interval } = app.settings;
+      const old = interval && ownInterval({ ...interval, start: L.weekStart(L.isoDate()) });
+      app.settings.intervals = [...[4, 6].map((sets) => ownInterval({ ...TIMES[sets], sets })), ...(mode === 'own' && old ? [old] : [])];
+      if (mode === 'own' && old) app.settings.active = old.id;
+      delete app.settings.mode; delete app.settings.interval;
+      S.local.set(`eh_settings_${name}`, app.settings);
+    }
     app.teamCode = account.teamCode;
     setTeam(S.local.get('myIronTeam', []).map(String));
     app.blocks = S.local.get(`eh_draft_${name}`, null)?.blocks ?? [];
