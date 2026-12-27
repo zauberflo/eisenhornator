@@ -115,6 +115,7 @@ test('Pausenreduzierung ab Woche 4, eigene Zeiten haben Vorrang', () => {
   assert.deepEqual(at('2027-01-25'), { work: 30, rest: 40 });
   assert.deepEqual(at('2027-02-07'), { work: 30, rest: 40 });
   assert.equal(at('2027-02-08'), null);
+  assert.deepEqual([at('2027-04-19'), at('2027-05-17')], [{ work: 20, rest: 10 }, { work: 20, rest: 10 }]);
   assert.equal(at('2026-12-23').rest, 80);
   assert.equal(at('2027-01-25', { work: 30, rest: 50 }).rest, 40);
   assert.equal(at('2027-01-25', { work: 30, rest: 60 }).rest, 60);

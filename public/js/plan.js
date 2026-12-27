@@ -26,7 +26,7 @@ export const TIMES = {
   4: { work: 50, rest: 80 },
   5: null,
   6: { work: 30, rest: 50, late: 40, guide: 'https://eisenhorn.com/de-at/training/intervall/intervall-6-30-50/' },
-  8: null,
+  8: { work: 20, rest: 10, guide: 'https://eisenhorn.com/de-at/training/intervall/intervall-8-20-10/' },
 };
 export const LATE_FROM = 4;
 

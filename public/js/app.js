@@ -909,7 +909,7 @@ async function start() {
     if (!app.settings.intervals) {
       const { mode, interval } = app.settings;
       const old = interval && ownInterval({ ...interval, start: L.weekStart(L.isoDate()) });
-      app.settings.intervals = [...[4, 6].map((sets) => ownInterval({ ...TIMES[sets], sets })), ...(mode === 'own' && old ? [old] : [])];
+      app.settings.intervals = [...[4, 6, 8].map((sets) => ownInterval({ ...TIMES[sets], sets })), ...(mode === 'own' && old ? [old] : [])];
       if (mode === 'own' && old) app.settings.active = old.id;
       delete app.settings.mode; delete app.settings.interval;
       S.local.set(`eh_settings_${name}`, app.settings);
