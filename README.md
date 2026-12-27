@@ -10,7 +10,7 @@ Live: https://eisenhornator.web.app
 | --- | --- |
 | `public/` | Die App. Kein Build-Schritt, wird unverändert ausgeliefert |
 | `public/js/catalog.js` | Übungen mit Nummer, Name und Bereich |
-| `public/js/plan.js` | Jahresplan: Satzzahl und Übungen je Block, Zeiten je Satzzahl |
+| `public/js/plan.js` | Jahresplan: Satzzahl und Übungen je Block, Zeiten je Satzzahl, Pausenreduzierung, eigene Intervalle |
 | `public/js/logic.js` | Kilo-Tabelle, Vergleich, Vorschläge, Auswertung, CSV |
 | `public/js/store.js` | Firestore, Anmeldung, Einstellungen |
 | `public/js/app.js` | Oberfläche |

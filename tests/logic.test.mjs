@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { planFor, isoWeek, BLOCKS, PLAN_GROUPS } from '../public/js/plan.js';
+import { planFor, isoWeek, BLOCKS, PLAN_GROUPS, profileFor, timesFor, ownInterval, intervalName, intervalWeek } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -107,6 +107,29 @@ test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(p('2026-10-05'), [9, 8, '2026-11-09']);
   assert.deepEqual(p('2026-12-23'), [10, 4, '2027-01-04']);
   assert.deepEqual(p('2027-01-04'), [1, 6, '2027-02-08']);
+});
+test('Pausenreduzierung ab Woche 4, eigene Zeiten haben Vorrang', () => {
+  const at = (d, own) => { const p = planFor(d); return timesFor(profileFor(p.sets, own), p.late); };
+  assert.deepEqual(at('2027-01-04'), { work: 30, rest: 50 });
+  assert.deepEqual(at('2027-01-24'), { work: 30, rest: 50 });
+  assert.deepEqual(at('2027-01-25'), { work: 30, rest: 40 });
+  assert.deepEqual(at('2027-02-07'), { work: 30, rest: 40 });
+  assert.equal(at('2027-02-08'), null);
+  assert.deepEqual([at('2027-04-19'), at('2027-05-17')], [{ work: 20, rest: 10 }, { work: 20, rest: 10 }]);
+  assert.equal(at('2026-12-23').rest, 80);
+  assert.equal(at('2027-01-25', { work: 30, rest: 50 }).rest, 40);
+  assert.equal(at('2027-01-25', { work: 30, rest: 60 }).rest, 60);
+  assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 50 }).rest, 50);
+  assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 0 }).rest, 0);
+  assert.equal(at('2027-01-25', null), null);
+});
+test('Eigene Intervalle: Name, Pausenreduzierung, Wochen ab Start', () => {
+  const i = ownInterval({ sets: '7', work: '45', rest: '60', late: '35', lateFrom: '3' });
+  assert.equal(intervalName(i), '7-45-60');
+  assert.deepEqual([i.late, i.lateFrom], [35, 3]);
+  assert.equal(ownInterval({ sets: 6, work: 30, rest: 50, late: '' }).late, 50);
+  assert.equal(profileFor(6, ownInterval({ sets: 6, work: 30, rest: 50, late: '' })).late, 50);
+  assert.deepEqual(['2027-03-15', '2027-03-21', '2027-03-29', '2027-04-05'].map((d) => intervalWeek('2027-03-15', d)), [1, 1, 3, 4]);
 });
 test('Jahresplan: jede Übung gehört zum richtigen Bereich', () => {
   for (const b of BLOCKS) b.ex.forEach((id, i) => { if (id) assert.equal(cat.get(id)?.group, PLAN_GROUPS[i], id); });
