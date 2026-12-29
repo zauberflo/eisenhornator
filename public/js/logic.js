@@ -177,15 +177,94 @@ export function annotate(logs) {
   return out;
 }
 
-// Vorschlag für das nächste Training: gleiche Einstellung wie zuletzt, und wenn zweimal
-// hintereinander dieselbe Last gehalten wurde, eine Schrittweite mehr. Ältere Geräte haben
-// keine halben Stufen, dort ist die Schrittweite 1.
-export function suggest(history, step = 0.5) {
-  const [a, b] = history;
-  if (!a?.levels.length) return null;
-  const same = b && a.piston === b.piston && a.levels.join() === b.levels.join();
-  const canRise = same && Math.max(...a.levels) < MAX_LEVEL;
-  return { last: a, next: canRise ? a.levels.map((l) => stepLevel(l, 1, step)) : null };
+// ---------- Vorschlag für das nächste Training ----------
+// Ab zwei Wochen ganz ohne Training wird leichter eingestiegen. Die Abschläge sind vorsichtige
+// Faustwerte dieser App, keine Vorgabe von Eisenhorn.
+const EASE = [[56, 0.8], [28, 0.9], [14, 0.95]];
+
+// Längste Trainingspause seit from. Sie zählt nicht mehr, sobald danach schon so lange wieder
+// trainiert wurde, wie sie gedauert hat.
+export function pauseSince(days, from, date) {
+  const list = [...new Set([...days, date])].filter((d) => d >= from && d <= date).sort();
+  let longest = 0;
+  for (let i = 1; i < list.length; i++) {
+    const gap = daysBetween(list[i - 1], list[i]);
+    if (gap >= EASE.at(-1)[0] && daysBetween(list[i], date) < gap) longest = Math.max(longest, gap);
+  }
+  return longest;
+}
+
+// Höchste Stufe, die nicht über dem Anteil factor der Last liegt, mindestens eine Rast leichter
+function easeLevel(level, piston, factor, step) {
+  let l = stepLevel(level, -1, step);
+  while (l > MIN_LEVEL && kgFor(piston, l) > kgFor(piston, level) * factor) l = stepLevel(l, -1, step);
+  return l;
+}
+const levelsKg = (levels, piston) => mean(levels.map((l) => kgFor(piston, l)));
+
+// Nächster Schritt nach den Anleitungen von Eisenhorn: die höchste Stufe über einen Satz mehr
+// halten. Ist sie überall erreicht (bei climb ab Satz 3), beginnt es bei Satz 1 eine Rast höher.
+// Ist beim kleinen Kolben Schluss, geht es beim großen mit der nächsthöheren Last weiter.
+function raise(levels, piston, step, climb) {
+  const top = Math.max(...levels);
+  const from = climb ? Math.min(2, levels.length - 1) : 0;
+  const open = levels.findIndex((l, i) => i >= from && l < top);
+  if (open >= 0) return { levels: levels.map((l, i) => (i === open ? stepLevel(l, 1, step) : l)), piston };
+  if (top < MAX_LEVEL) return { levels: levels.map((l, i) => (i <= from ? stepLevel(l, 1, step) : l)), piston };
+  if (piston !== '12') return null;
+  const other = levels.map((l) => {
+    const same = convertLevel(l, '12', '26', step);
+    return kgFor('26', same) > kgFor('12', l) ? same : stepLevel(same, 1, step);
+  });
+  return { levels: other, piston: '26' };
+}
+
+// Einstieg in ein Intervall ohne eigene Werte: below Stufen unter dem Maximum beginnen
+export const startLevels = (max, sets, { below, climb }) => Array.from({ length: sets },
+  (_, i) => clampLevel(climb ? Math.min(max, max - below + i) : max - below));
+
+// Vorschlag aus dem bisherigen Verlauf einer Übung (neueste zuerst). Verglichen wird nur mit
+// Trainings gleicher Satzzahl, weil sich die Last zwischen den Intervallen stark unterscheidet.
+//   days: alle Trainingstage, auch mit anderen Übungen · setsOf: tatsächliche Satzzahl eines Eintrags
+//   rule: Vorgabe des Intervalls (below, climb), falls bekannt
+// reason: pause, less (zweimal in Folge weniger), up (gehalten oder gesteigert), start (Einstieg
+// nach Vorgabe), sets (zuletzt mit dieser Satzzahl) oder null, wenn es bei der letzten Last bleibt.
+export function advise(history, { date, sets, piston, days = [], step = 0.5, setsOf = (l) => l.levels.length, rule = null }) {
+  const usable = history.filter((l) => l.levels.length && avgKg(l) != null);
+  if (!usable.length) return null;
+  const own = usable.filter((l) => l.piston === piston);
+  const list = own.length ? own : usable;
+  const last = list[0];
+  const same = list.filter((l) => setsOf(l) === sets);
+  const base = same.length ? same : list.filter((l) => setsOf(l) === setsOf(last));
+  const [a, b, c] = base;
+  const levels = resizeLevels(a.levels, sets);
+  const kg = (l) => levelsKg(resizeLevels(l.levels, sets), l.piston);
+  const year = same.filter((l) => Math.abs(daysBetween(l.date, date) - 365) <= 42)
+    .reduce((best, l) => (!best || kg(l) > kg(best) ? l : best), null);
+  const out = { last, ref: a, year, diff: year ? kg(a) - kg(year) : null, pause: 0, reason: null, next: null };
+  const give = (reason, next) => (next ? { ...out, reason, next } : out);
+  const eased = (factor) => {
+    const next = levels.map((l) => easeLevel(l, a.piston, factor, step));
+    return levelsKg(next, a.piston) < kg(a) ? { levels: next, piston: a.piston } : null;
+  };
+
+  out.pause = pauseSince(days, usable[0].date, date);
+  if (out.pause) return give('pause', eased(EASE.find(([d]) => out.pause >= d)[1]));
+
+  // Noch nie mit dieser Satzzahl: Einstieg nach der Anleitung, gemessen am Maximum der letzten zwei Jahre
+  if (!same.length && rule) {
+    const recent = list.filter((l) => l.piston === last.piston && daysBetween(l.date, date) <= 730);
+    const max = Math.max(...(recent.length ? recent : [last]).flatMap((l) => l.levels));
+    return give('start', { levels: startLevels(max, sets, rule), piston: last.piston });
+  }
+  // Nur Trainings desselben Blocks sagen etwas über die aktuelle Form
+  const near = (x, y) => x && y && x.piston === y.piston && daysBetween(y.date, x.date) <= 28;
+  const fresh = daysBetween(a.date, date) <= 28;
+  if (fresh && near(a, b) && near(b, c) && kg(a) < kg(b) && kg(b) < kg(c)) return give('less', eased(1));
+  if (fresh && !(near(a, b) && kg(a) < kg(b))) return give('up', raise(levels, a.piston, step, rule?.climb));
+  if (a !== last && levels.join() !== resizeLevels(last.levels, sets).join()) return give('sets', { levels, piston: a.piston });
+  return out;
 }
 
 // ---------- Auswertung ----------

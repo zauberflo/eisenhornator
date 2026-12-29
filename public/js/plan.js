@@ -18,15 +18,18 @@ export const BLOCKS = [
   { sets: 4, ex: ['25', null, '7', '6', '47'] },
 ];
 
-// Arbeits- und Pausenzeit je Satzzahl in Sekunden. late ist die verkürzte Pause im
-// Steigerungsintervall ab Woche 4, guide die Anleitung von Eisenhorn.
-// Fehlende Zeiten trägt jede Person einmal in der App ein, oder hier für alle.
+// Die fünf Intervalle nach den öffentlichen Anleitungen von Eisenhorn (Stand 29.12.2026), Zeiten in
+// Sekunden. late ist die verkürzte Pause im Steigerungsintervall ab Woche 4. below: so viele Stufen
+// unter dem bisherigen Maximum beginnt Satz 1. climb: danach je Satz eine Stufe mehr bis zum
+// Maximum, sonst Stufe halten. hard: ab diesem Satz geht es an die Grenze.
+// Eigene Zeiten trägt jede Person in der App ein, oder hier für alle.
+const guide = (name) => `https://eisenhorn.com/de-at/training/intervall/intervall-${name}/`;
 export const TIMES = {
-  3: null,
-  4: { work: 50, rest: 80 },
-  5: null,
-  6: { work: 30, rest: 50, late: 40, guide: 'https://eisenhorn.com/de-at/training/intervall/intervall-6-30-50/' },
-  8: { work: 20, rest: 10, guide: 'https://eisenhorn.com/de-at/training/intervall/intervall-8-20-10/' },
+  3: { work: 80, rest: 100, late: 80, below: 2, hard: 2, guide: guide('3-80-100') },
+  4: { work: 50, rest: 80, late: 60, below: 1, hard: 3, guide: guide('4-50-80') },
+  5: { work: 40, rest: 60, below: 1, hard: 3, guide: guide('5-40-60') },
+  6: { work: 30, rest: 50, late: 40, below: 2, climb: true, hard: 4, guide: guide('6-30-50') },
+  8: { work: 20, rest: 10, below: 3, hard: 5, guide: guide('8-20-10') },
 };
 export const LATE_FROM = 4;
 
@@ -70,12 +73,64 @@ export function isoWeek(iso) {
   return { year, week: Math.floor(dayOfYear / 7) + 1 };
 }
 
+// Woche 1 ist wie in mike5 die Woche mit dem 1. Jänner. Das weicht in manchen Jahren von der
+// Kalenderwoche ab: Am 28.12.2026 (KW 53) lief dort schon Block 1.
+const firstWeek = (year) => weekStart(`${year}-01-01`);
+
 export function planFor(iso) {
-  const { year, week } = isoWeek(iso);
-  const index = Math.min(BLOCKS.length - 1, Math.floor((week - 1) / 5));
-  // Block 10 läuft bis zum Jahresende weiter (KW 51 bis 53)
-  const next = index === BLOCKS.length - 1 ? weekStart(isoDate(new Date(year + 1, 0, 4)))
-    : addDays(weekStart(isoDate(new Date(year, 0, 4))), (index + 1) * 35);
-  const blockWeek = week - index * 5;
-  return { ...BLOCKS[index], block: index + 1, week, blockWeek, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
+  const monday = weekStart(iso);
+  const year = fromIso(addDays(monday, 6)).getFullYear();
+  const planWeek = Math.round((fromIso(monday) - fromIso(firstWeek(year))) / 6048e5) + 1;
+  const index = Math.min(BLOCKS.length - 1, Math.floor((planWeek - 1) / 5));
+  // Block 10 läuft bis zum Jahresende weiter
+  const next = index === BLOCKS.length - 1 ? firstWeek(year + 1) : addDays(firstWeek(year), (index + 1) * 35);
+  const blockWeek = planWeek - index * 5;
+  return { ...BLOCKS[index], block: index + 1, week: isoWeek(iso).week, blockWeek, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
+}
+
+// ---------- Wochenplan aus mike5 ----------
+const int = (n, min, max) => (Number.isInteger(n) && n >= min && n <= max ? n : null);
+
+// Liest aus der Antwort von mike5 nur, was die App braucht: Übungsnummern je Tag, Intervall und
+// Intensität je Satz. phase ist die erste Woche, für die der Plan gilt (1 oder 4). Passt der Aufbau nicht, null.
+export function parsePlan(text) {
+  try {
+    const list = Object.values(JSON.parse(text));
+    const workout = list.find((w) => w.workoutType === 'mike5' && w.isCurrentMike5) ?? list.find((w) => w.workoutType === 'mike5');
+    const { big5, assistance, core } = workout.workoutComponents;
+    const days = (part) => PLAN_GROUPS.map((_, i) => (part?.exercises?.[i] ?? []).map((e) => int(Number(e.exerciseNumber), 1, 999)).filter(Boolean).map(String));
+    const { workTime, restTime, sets } = big5.interval;
+    const ex = days(big5).map((d) => d[0] ?? null);
+    const work = int(Number(workTime), 5, 600), rest = int(Number(restTime), 0, 600);
+    if (!work || rest == null || !int(sets.length, 1, 12) || ex.some((id) => !id)) return null;
+    const intensity = sets.map((s) => int(Number(s.intensity), 1, 100));
+    return {
+      ex, sets: sets.length, work, rest, intensity: intensity.every(Boolean) ? intensity : null,
+      phase: Number(String(workout.slug ?? workout.title).match(/w(\d)/i)?.[1]) || null, extra: days(assistance), core: days(core),
+    };
+  } catch { return null; }
+}
+
+// Jahresplan mit dem, was mike5 zuletzt gezeigt hat. synced: { weeks: { Montag: Plan }, blocks: { Block: Plan } }.
+// Für abgeglichene Wochen gilt mike5 genau. Für andere Wochen desselben Blocks gelten dessen
+// Übungen und Satzzahl, so übernimmt der Jahresplan Änderungen auch für das nächste Jahr.
+export function mergePlan(iso, synced) {
+  const plan = planFor(iso);
+  const weeks = synced?.weeks ?? {}, blocks = synced?.blocks ?? {};
+  const live = weeks[weekStart(iso)] ?? null;
+  const from = live ?? blocks[plan.block];
+  const following = blocks[(plan.block % BLOCKS.length) + 1];
+  return { ...plan, ...(from && { ex: from.ex, sets: from.sets }), nextSets: following?.sets ?? plan.nextSets, live };
+}
+export function addSynced(synced, plan, iso) {
+  const weeks = Object.entries({ ...synced?.weeks, [weekStart(iso)]: plan }).sort().slice(-60);
+  return { weeks: Object.fromEntries(weeks), blocks: { ...synced?.blocks, [planFor(iso).block]: { ex: plan.ex, sets: plan.sets } } };
+}
+
+// Zeiten einer abgeglichenen Woche. Die jeweils andere Pause kommt aus den eigenen oder bekannten Zeiten.
+export function liveProfile(live, known) {
+  const fits = known?.work === live.work;
+  const late = live.phase >= LATE_FROM;
+  const rest = late ? (fits ? Math.max(known.rest, live.rest) : live.rest) : live.rest;
+  return { work: live.work, rest, late: late ? live.rest : fits ? Math.min(known.late, live.rest) : live.rest, lateFrom: known?.lateFrom ?? LATE_FROM };
 }

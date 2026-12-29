@@ -11,6 +11,7 @@ Live: https://eisenhornator.web.app
 | `public/` | Die App. Kein Build-Schritt, wird unverändert ausgeliefert |
 | `public/js/catalog.js` | Übungen mit Nummer, Name und Bereich |
 | `public/js/plan.js` | Jahresplan: Satzzahl und Übungen je Block, Zeiten je Satzzahl, Pausenreduzierung, eigene Intervalle |
+| `public/js/mike5.js` | Anmeldung bei mike5 und Abruf des Wochenplans, siehe unten |
 | `public/js/logic.js` | Kilo-Tabelle, Vergleich, Vorschläge, Auswertung, CSV |
 | `public/js/store.js` | Firestore, Anmeldung, Einstellungen |
 | `public/js/app.js` | Oberfläche |
@@ -35,6 +36,10 @@ Beides gehört zusammen: Die Regeln lassen nur noch gehashte Passwörter zu, die
 ## Master-Konto
 
 In der Firebase-Konsole unter Firestore, `users`, dein Nutzername: Feld `role` auf `master` setzen. Aus der App heraus geht das absichtlich nicht.
+
+## Abgleich mit mike5
+
+Unter „Mehr“ kann sich jede Person mit dem eigenen mike5-Konto verbinden. Das Passwort geht direkt vom Gerät an eisenhorn.com und wird nicht gespeichert, auf dem Gerät bleibt nur ein Sitzungs-Token. Gelesen wird der laufende Wochenplan, geschrieben wird nichts. Der Zugang ist nicht offiziell dokumentiert. Fällt er aus, gilt der Jahresplan aus `plan.js` mit dem zuletzt geladenen Stand.
 
 ## Bekannte Grenze
 
