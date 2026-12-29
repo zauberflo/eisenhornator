@@ -47,6 +47,8 @@ jobs:
           project_id: eisenhornator
           workload_identity_provider: projects/954192549991/locations/global/workloadIdentityPools/github/providers/eisenhornator
           service_account: github-deploy@eisenhornator.iam.gserviceaccount.com
+          # Holt das Zugangstoken schon hier, sonst verschluckt firebase-tools den Grund einer Ablehnung.
+          token_format: access_token
       - name: Veröffentlichen
         run: npx --yes firebase-tools@16.0.1 deploy --only hosting,firestore:rules --project eisenhornator --non-interactive
       - name: Live-Version prüfen
