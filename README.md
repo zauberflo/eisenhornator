@@ -17,6 +17,7 @@ Live: https://eisenhornator.web.app
 | `public/js/app.js` | Oberfläche |
 | `firestore.rules` | Zugriffsregeln der Datenbank |
 | `tools/excel_zu_csv.py` | Wandelt das Excel-Tagebuch in eine importierbare CSV um |
+| `tools/github-einrichten.sh` | Erlaubt GitHub einmalig das Veröffentlichen |
 | `archiv/` | Alte Stände und Import-Skripte. Achtung: `import_logs.py` löscht zuerst alle Einträge aller Nutzer |
 
 ## Testen
@@ -26,6 +27,10 @@ npm test
 ```
 
 ## Veröffentlichen
+
+Jede Übernahme in `main` geht von selbst live: GitHub testet, veröffentlicht App und Datenbankregeln und prüft danach die Live-Version (`.github/workflows/veroeffentlichen.yml`). Der Stand steht auf GitHub unter „Actions“.
+
+Voraussetzung ist die einmalige Einrichtung in der Google Cloud Shell mit `bash tools/github-einrichten.sh`. Von Hand geht es weiterhin:
 
 ```bash
 firebase deploy --only hosting,firestore:rules

@@ -1,0 +1,60 @@
+name: Testen und veröffentlichen
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm test
+
+  veroeffentlichen:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Nie zwei Veröffentlichungen gleichzeitig, eine laufende nicht abbrechen.
+    concurrency:
+      group: veroeffentlichen
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # Kein gespeicherter Schlüssel: Google vertraut nur diesem Repository auf main.
+      # Eingerichtet mit tools/github-einrichten.sh.
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: eisenhornator
+          workload_identity_provider: projects/954192549991/locations/global/workloadIdentityPools/github/providers/eisenhornator
+          service_account: github-deploy@eisenhornator.iam.gserviceaccount.com
+      - name: Veröffentlichen
+        run: npx --yes firebase-tools@16.0.1 deploy --only hosting,firestore:rules --project eisenhornator --non-interactive
+      - name: Live-Version prüfen
+        run: |
+          soll=$(grep -m1 '^const CACHE' public/sw.js)
+          for _ in 1 2 3 4 5 6; do
+            ist=$(curl -fsS https://eisenhornator.web.app/sw.js | grep -m1 '^const CACHE' || true)
+            if [ "$soll" = "$ist" ]; then echo "Live: $ist"; exit 0; fi
+            sleep 10
+          done
+          echo "Erwartet: $soll, live: $ist"; exit 1
