@@ -158,11 +158,43 @@ function newBlock(ex, isExtra) {
   const all = mine().filter((l) => l.exerciseId === ex.id);
   const { sets } = currentInterval();
   // Voreingestellt ist immer das letzte Training dieser Übung, auch bei anderer Satzzahl
-  const s = L.suggest(all, step());
+  const last = all.find((l) => l.levels.length);
   return {
-    exerciseId: ex.id, name: ex.name, piston: s?.last.piston ?? '26', height: s?.last.height ?? null,
-    levels: isExtra && s ? [...s.last.levels] : L.resizeLevels(s?.last.levels ?? [], sets), isExtra, notes: '', touched: false,
+    exerciseId: ex.id, name: ex.name, piston: last?.piston ?? '26', height: last?.height ?? null,
+    levels: isExtra && last ? [...last.levels] : L.resizeLevels(last?.levels ?? [], sets), isExtra, notes: '', touched: false,
   };
+}
+
+// Ein einzelner Wert bei einer Grundübung steht für alle Sätze: So sind ältere Einträge abgekürzt
+const setsOf = (l) => (l.levels.length === 1 && !l.isExtra && l.date ? planFor(l.date).sets : l.levels.length);
+const listLevels = (levels, piston) => `${levels.map(level).join(' / ')}${piston ? ` mit P${piston}` : ''}`;
+
+// Hinweis über den Sätzen: letztes Training, Vorjahr und ein Vorschlag mit Begründung
+function adviceHint(block, logs, apply) {
+  const n = block.levels.length;
+  const a = L.advise(logs, { date: app.date, sets: n, piston: block.piston, days: L.trainingDays(mine()), step: step(), setsOf });
+  const old = !a && logs.find((l) => l.levels.length); // alter Eintrag ohne Kolben
+  if (old) return [h('span', {}, `Zuletzt am ${shortDate(old.date)}: ${listLevels(old.levels)}, Kolben unbekannt.`)];
+  if (!a) return [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')];
+  const { last, ref, year, next } = a;
+  const nSets = plural(n, 'Satz', 'Sätzen');
+  const never = last.piston !== block.piston;
+  const reason = next && {
+    pause: `Du hattest ${a.pause} Tage Trainingspause, steig deshalb leichter ein.`,
+    less: 'Zuletzt ging es zweimal zurück. Eine Stufe leichter hilft, wieder Tritt zu fassen.',
+    held: next.piston === ref.piston ? 'Diese Last hast du zweimal gehalten.' : `Mehr geht mit P${ref.piston} nicht, weiter geht es mit P${next.piston}.`,
+    year: 'Vor einem Jahr hast du mehr geschafft, eine Stufe mehr ist wieder drin.',
+    sets: '',
+  }[a.reason];
+  const text = [
+    `Zuletzt am ${shortDate(last.date)}: ${listLevels(last.levels, last.piston)}.`,
+    never && `Mit P${block.piston} noch nie, deshalb Stufen mit ähnlicher Last.`,
+    ref !== last && `Mit ${nSets} am ${fmtDate(ref.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}: ${listLevels(ref.levels, ref.piston)}.`,
+    year && year !== ref && `Vor einem Jahr mit ${nSets}: ${listLevels(year.levels, year.piston)}${Math.abs(a.diff) < 0.2 ? ', gleich viel wie zuletzt' : `, ${de(Math.abs(a.diff))} kg ${a.diff > 0 ? 'weniger' : 'mehr'} als zuletzt`}.`,
+    reason,
+  ].filter(Boolean).join(' ');
+  const show = next && !never && (next.levels.join() !== block.levels.join() || next.piston !== block.piston);
+  return [h('span', {}, text), show && button(`${listLevels(next.levels, next.piston !== block.piston && next.piston)} ${a.reason === 'sets' ? 'übernehmen' : 'versuchen'}`, () => apply(next))].filter(Boolean);
 }
 
 function blockEditor(block, { onChange, onRemove, history }) {
@@ -223,23 +255,10 @@ function blockEditor(block, { onChange, onRemove, history }) {
     });
     count.textContent = block.levels.length;
     pistons.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === block.piston)));
-    const all = history?.() ?? [];
-    const own = all.filter((l) => l.piston === block.piston);
-    const logs = own.length ? own : all;
-    const n = block.levels.length;
-    const s = L.suggest(logs, step());
-    const next = own.length > 0 && s?.next && L.resizeLevels(s.next, n);
-    const show = next && next.join() !== block.levels.join();
-    // Bei anderer Satzzahl hilft zusätzlich das letzte Training mit gleich vielen Sätzen
-    const same = s && s.last.levels.length !== n && logs.find((l) => l.levels.length === n);
     hint.className = history ? 'hint row between' : '';
-    hint.replaceChildren(...(!history ? [] : !s ? [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')] : [h('span', {}, `Zuletzt am ${shortDate(s.last.date)}: ${s.last.levels.map(level).join(' / ')}${s.last.piston ? ` mit P${s.last.piston}` : ''}.`,
-      !own.length && ` Mit P${block.piston} noch nie, deshalb Stufen mit ähnlicher Last.`,
-      same && ` Mit ${n} ${n === 1 ? 'Satz' : 'Sätzen'} am ${shortDate(same.date)}: ${same.levels.map(level).join(' / ')}${same.piston ? ` mit P${same.piston}` : ''}.`,
-      next && ' Diese Last hast du zweimal gehalten.'),
-    show && button(`${next.map(level).join(' / ')} versuchen`, () => {
-      block.levels = [...next]; block.touched = true; block.piston = s.last.piston ?? block.piston; draw(); onChange();
-    })].filter(Boolean)));
+    hint.replaceChildren(...(history ? adviceHint(block, history(), (next) => {
+      block.piston = next.piston; block.levels = [...next.levels]; block.touched = true; draw(); onChange();
+    }) : []));
   }
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
     if (history) Object.assign(block, newBlock(ex, block.isExtra), { notes: block.notes });

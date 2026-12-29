@@ -37,10 +37,54 @@ test('Vergleich nutzt das vorherige Training, nicht das neueste', () => {
   assert.deepEqual([n.get(b.id).trend, n.get(b.id).diff, n.get(b.id).record], ['up', 12, true]);
   assert.deepEqual([n.get(c.id).trend, n.get(c.id).record], ['down', false]);
 });
-test('Steigerung nach zwei gleichen Trainings', () => {
-  assert.deepEqual(L.suggest([log({ sets: ['S8', 'S7'] }), log({ sets: ['S8', 'S7'] })]).next, [8.5, 7.5]);
-  assert.equal(L.suggest([log({ sets: ['S8'] }), log({ sets: ['S7'] })]).next, null);
-  assert.equal(L.suggest([log({ sets: ['S12'] }), log({ sets: ['S12'] })]).next, null);
+// Verlauf aus [Datum, Stufen, Kolben], neueste zuerst; days sind zusätzliche Trainingstage
+const adv = (date, sets, rows, { days = [], step = 1, piston = rows[0][2] ?? '26' } = {}) => {
+  const logs = rows.map(([d, s, p = '26']) => log({ date: d, sets: s.split('/').map((n) => `S${n}`), piston: p }));
+  return L.advise(logs, { date, sets, piston, step, days: [...logs.map((l) => l.date), ...days] });
+};
+// Durchgehend trainiert: jeden zweiten Tag ein Eintrag
+const steady = (from, to) => { const out = []; for (let d = from; d <= to; d = L.addDays(d, 2)) out.push(d); return out; };
+
+test('Vorschlag nach oben: zweimal gehalten, am Ende von P12 weiter mit P26', () => {
+  assert.equal(L.advise([], { date: '2026-01-12', sets: 2, piston: '26' }), null);
+  const up = adv('2026-01-19', 2, [['2026-01-12', '8/7'], ['2026-01-05', '8/7']], { step: 0.5 });
+  assert.deepEqual([up.reason, up.next.levels], ['held', [8.5, 7.5]]);
+  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '8/7'], ['2026-01-05', '8/7']]).next.levels, [9, 8]);
+  assert.equal(adv('2026-01-19', 1, [['2026-01-12', '8'], ['2026-01-05', '7']]).next, null);
+  assert.equal(adv('2026-01-19', 1, [['2026-01-12', '12'], ['2026-01-05', '12']]).next, null);
+  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '12/12', '12'], ['2026-01-05', '12/12', '12']]).next, { levels: [7, 7], piston: '26' });
+  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '12/11', '12'], ['2026-01-05', '12/11', '12']]).next, { levels: [12, 12], piston: '12' });
+});
+test('Vorschlag nach unten: zweimal in Folge weniger', () => {
+  const down = adv('2026-01-26', 2, [['2026-01-19', '7/6'], ['2026-01-12', '7/7'], ['2026-01-05', '8/7']]);
+  assert.deepEqual([down.reason, down.next.levels], ['less', [6, 5]]);
+  // Nur einmal weniger oder in verschiedenen Blöcken: kein Rückschritt
+  assert.equal(adv('2026-01-26', 2, [['2026-01-19', '7/6'], ['2026-01-12', '8/7'], ['2026-01-05', '8/7']]).next, null);
+  assert.equal(adv('2026-06-08', 2, [['2026-06-01', '7/6'], ['2026-03-02', '7/7'], ['2026-01-05', '8/7']], { days: steady('2026-01-05', '2026-06-08') }).next, null);
+});
+test('Trainingspause: leichter einsteigen, bis so lange trainiert wurde wie pausiert', () => {
+  const at = (date, days = []) => adv(date, 1, [['2026-01-05', '10']], { days });
+  assert.equal(at('2026-01-18').pause, 0);
+  assert.deepEqual([at('2026-01-19').pause, at('2026-01-19').reason, at('2026-01-19').next.levels], [14, 'pause', [9]]);
+  assert.deepEqual(at('2026-03-09').next.levels, [8]); // 63 Tage: 80 % von 88 kg
+  // Andere Übungen trainiert: keine Pause
+  assert.equal(at('2026-03-09', steady('2026-01-05', '2026-03-09')).pause, 0);
+  // Pause vom 5. bis 25. Jänner, danach wieder regelmäßig
+  assert.equal(at('2026-02-01', steady('2026-01-25', '2026-02-01')).pause, 20);
+  assert.equal(at('2026-02-14', steady('2026-01-25', '2026-02-14')).pause, 0);
+  assert.equal(adv('2026-03-09', 1, [['2026-01-05', '1']]).next, null);
+});
+test('Vorjahr und gleiche Satzzahl', () => {
+  const days = steady('2025-01-05', '2026-01-20');
+  const y = adv('2026-01-19', 3, [['2026-01-12', '7/7/7'], ['2025-01-20', '9/9/9'], ['2025-01-13', '8/8/8']], { days });
+  assert.deepEqual([y.reason, y.next.levels, y.year.date, y.diff], ['year', [8, 8, 8], '2025-01-20', -24]);
+  const better = adv('2026-01-19', 3, [['2026-01-12', '9/9/9'], ['2025-01-20', '8/8/8']], { days });
+  assert.deepEqual([better.next, better.diff], [null, 12]);
+  // Im selben Block gerade weniger geworden: nicht antreiben
+  assert.equal(adv('2026-01-19', 3, [['2026-01-12', '7/7/7'], ['2026-01-05', '8/8/8'], ['2025-01-20', '9/9/9']], { days }).next, null);
+  // Blockwechsel: Maßstab ist das letzte Training mit gleich vielen Sätzen
+  const s = adv('2026-01-19', 3, [['2025-12-15', '9/9/9/9'], ['2025-09-01', '6/6/5']], { days });
+  assert.deepEqual([s.reason, s.next.levels, s.last.date, s.ref.date], ['sets', [6, 6, 5], '2025-12-15', '2025-09-01']);
 });
 test('Datum, Wochen und Serie', () => {
   assert.equal(L.parseDate('31.11.2023'), null);
@@ -69,7 +113,6 @@ test('CSV: Kurzformat, Fehlerzeilen, fremde Nutzer', () => {
 
 test('Halbe und ganze Stufen', () => {
   assert.deepEqual([L.stepLevel(7, 1, 0.5), L.stepLevel(7, 1, 1), L.stepLevel(7.5, 1, 1), L.stepLevel(7.5, -1, 1), L.stepLevel(12, 1, 1), L.stepLevel(1, -1, 1)], [7.5, 8, 8, 7, 12, 1]);
-  assert.deepEqual(L.suggest([log({ sets: ['S8', 'S7'] }), log({ sets: ['S8', 'S7'] })], 1).next, [9, 8]);
   assert.deepEqual(L.resizeLevels([8, 7], 4), [8, 7, 7, 7]);
   assert.deepEqual(L.resizeLevels([], 2), [5, 5]);
 });
