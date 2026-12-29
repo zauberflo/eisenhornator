@@ -172,7 +172,7 @@ const listLevels = (levels, piston) => `${levels.map(level).join(' / ')}${piston
 // Hinweis über den Sätzen: letztes Training, Vorjahr und ein Vorschlag mit Begründung
 function adviceHint(block, logs, apply) {
   const n = block.levels.length;
-  const a = L.advise(logs, { date: app.date, sets: n, piston: block.piston, days: L.trainingDays(mine()), step: step(), setsOf });
+  const a = L.advise(logs, { date: app.date, sets: n, piston: block.piston, days: L.trainingDays(mine()), step: step(), setsOf, rule: block.isExtra ? null : TIMES[n] });
   const old = !a && logs.find((l) => l.levels.length); // alter Eintrag ohne Kolben
   if (old) return [h('span', {}, `Zuletzt am ${shortDate(old.date)}: ${listLevels(old.levels)}, Kolben unbekannt.`)];
   if (!a) return [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')];
@@ -182,8 +182,8 @@ function adviceHint(block, logs, apply) {
   const reason = next && {
     pause: `Du hattest ${a.pause} Tage Trainingspause, steig deshalb leichter ein.`,
     less: 'Zuletzt ging es zweimal zurück. Eine Stufe leichter hilft, wieder Tritt zu fassen.',
-    held: next.piston === ref.piston ? 'Diese Last hast du zweimal gehalten.' : `Mehr geht mit P${ref.piston} nicht, weiter geht es mit P${next.piston}.`,
-    year: 'Vor einem Jahr hast du mehr geschafft, eine Stufe mehr ist wieder drin.',
+    up: next.piston === ref.piston ? 'Nächster Schritt:' : `Mehr geht mit P${ref.piston} nicht, weiter geht es mit P${next.piston}.`,
+    start: `Mit ${nSets} hast du diese Übung noch nicht eingetragen. Eisenhorn empfiehlt für Satz 1 ${plural(TIMES[n]?.below, 'Stufe', 'Stufen')} unter deinem Maximum.`,
     sets: '',
   }[a.reason];
   const text = [
@@ -372,6 +372,12 @@ function restSwitch(interval) {
     : `Woche ${Math.max(1, week)} im ${own ? 'Intervall' : 'Block'}. ${late ? 'Die Pause ist jetzt verkürzt.' : `Ab Woche ${profile.lateFrom} verkürzt sich die Pause von selbst.`}`));
 }
 
+// Vorgesehene Intensität des Intervalls in einem Satz
+function intensity(sets) {
+  const { below, climb, hard } = TIMES[sets];
+  return `Vorgabe: Satz 1 beginnt ${plural(below, 'Stufe', 'Stufen')} unter deinem Maximum${climb ? ', dann je Satz eine mehr bis zum Maximum' : ', dann halten'}. Ab Satz ${hard} an die Grenze.`;
+}
+
 function planPanel() {
   const plan = planFor(app.date);
   const interval = currentInterval();
@@ -391,6 +397,7 @@ function planPanel() {
       button(times ? 'Anpassen' : 'Zeiten eintragen', () => adjust(interval), 'btn-link inline'),
       button('Wechseln', chooseInterval, 'btn-link inline')),
     restSwitch(interval),
+    TIMES[sets] && h('p', { class: 'small muted', style: 'margin:0 0 .6rem' }, intensity(sets)),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
     h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),

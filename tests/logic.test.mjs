@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { planFor, isoWeek, BLOCKS, PLAN_GROUPS, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
+import { planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -38,29 +38,40 @@ test('Vergleich nutzt das vorherige Training, nicht das neueste', () => {
   assert.deepEqual([n.get(c.id).trend, n.get(c.id).record], ['down', false]);
 });
 // Verlauf aus [Datum, Stufen, Kolben], neueste zuerst; days sind zusätzliche Trainingstage
-const adv = (date, sets, rows, { days = [], step = 1, piston = rows[0][2] ?? '26' } = {}) => {
+const adv = (date, sets, rows, { days = [], step = 1, piston = rows[0][2] ?? '26', rule } = {}) => {
   const logs = rows.map(([d, s, p = '26']) => log({ date: d, sets: s.split('/').map((n) => `S${n}`), piston: p }));
-  return L.advise(logs, { date, sets, piston, step, days: [...logs.map((l) => l.date), ...days] });
+  return L.advise(logs, { date, sets, piston, step, rule, days: [...logs.map((l) => l.date), ...days] });
 };
 // Durchgehend trainiert: jeden zweiten Tag ein Eintrag
 const steady = (from, to) => { const out = []; for (let d = from; d <= to; d = L.addDays(d, 2)) out.push(d); return out; };
 
-test('Vorschlag nach oben: zweimal gehalten, am Ende von P12 weiter mit P26', () => {
+const six = { below: 2, climb: true };
+test('Vorschlag nach oben: Höchststufe über einen Satz mehr, dann neu beginnen', () => {
   assert.equal(L.advise([], { date: '2026-01-12', sets: 2, piston: '26' }), null);
-  const up = adv('2026-01-19', 2, [['2026-01-12', '8/7'], ['2026-01-05', '8/7']], { step: 0.5 });
-  assert.deepEqual([up.reason, up.next.levels], ['held', [8.5, 7.5]]);
-  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '8/7'], ['2026-01-05', '8/7']]).next.levels, [9, 8]);
-  assert.equal(adv('2026-01-19', 1, [['2026-01-12', '8'], ['2026-01-05', '7']]).next, null);
-  assert.equal(adv('2026-01-19', 1, [['2026-01-12', '12'], ['2026-01-05', '12']]).next, null);
-  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '12/12', '12'], ['2026-01-05', '12/12', '12']]).next, { levels: [7, 7], piston: '26' });
-  assert.deepEqual(adv('2026-01-19', 2, [['2026-01-12', '12/11', '12'], ['2026-01-05', '12/11', '12']]).next, { levels: [12, 12], piston: '12' });
+  const next = (levels, o = {}) => adv('2026-01-19', levels.split('/').length, [['2026-01-12', levels, o.piston ?? '26']], o).next;
+  assert.deepEqual(next('8/7/7').levels, [8, 8, 7]);
+  assert.deepEqual(next('8/7/7', { step: 0.5 }).levels, [8, 7.5, 7]);
+  assert.deepEqual(next('8/8/8').levels, [9, 8, 8]);
+  assert.deepEqual(next('9/10/11/11/10/10', { rule: six }).levels, [9, 10, 11, 11, 11, 10]);
+  assert.deepEqual(next('9/10/11/11/11/11', { rule: six }).levels, [10, 11, 12, 11, 11, 11]);
+  assert.equal(next('12/12'), null);
+  assert.deepEqual(next('12/12', { piston: '12' }), { levels: [7, 7], piston: '26' });
+  assert.deepEqual(next('12/11', { piston: '12' }), { levels: [12, 12], piston: '12' });
+  // Zuletzt weniger als davor: erst einmal halten
+  assert.equal(adv('2026-01-19', 1, [['2026-01-12', '7'], ['2026-01-05', '8']]).next, null);
+});
+test('Einstieg nach der Anleitung, wenn die Satzzahl neu ist', () => {
+  const s = adv('2026-01-19', 6, [['2026-01-12', '7/7/7']], { rule: six });
+  assert.deepEqual([s.reason, s.next.levels], ['start', [5, 6, 7, 7, 7, 7]]);
+  assert.deepEqual(L.startLevels(9, 8, TIMES[8]), Array(8).fill(6));
+  assert.deepEqual(L.startLevels(2, 3, TIMES[3]), [1, 1, 1]);
 });
 test('Vorschlag nach unten: zweimal in Folge weniger', () => {
   const down = adv('2026-01-26', 2, [['2026-01-19', '7/6'], ['2026-01-12', '7/7'], ['2026-01-05', '8/7']]);
   assert.deepEqual([down.reason, down.next.levels], ['less', [6, 5]]);
   // Nur einmal weniger oder in verschiedenen Blöcken: kein Rückschritt
   assert.equal(adv('2026-01-26', 2, [['2026-01-19', '7/6'], ['2026-01-12', '8/7'], ['2026-01-05', '8/7']]).next, null);
-  assert.equal(adv('2026-06-08', 2, [['2026-06-01', '7/6'], ['2026-03-02', '7/7'], ['2026-01-05', '8/7']], { days: steady('2026-01-05', '2026-06-08') }).next, null);
+  assert.equal(adv('2026-06-08', 2, [['2026-06-01', '7/6'], ['2026-03-02', '7/7'], ['2026-01-05', '8/7']], { days: steady('2026-01-05', '2026-06-08') }).reason, 'up');
 });
 test('Trainingspause: leichter einsteigen, bis so lange trainiert wurde wie pausiert', () => {
   const at = (date, days = []) => adv(date, 1, [['2026-01-05', '10']], { days });
@@ -77,9 +88,9 @@ test('Trainingspause: leichter einsteigen, bis so lange trainiert wurde wie paus
 test('Vorjahr und gleiche Satzzahl', () => {
   const days = steady('2025-01-05', '2026-01-20');
   const y = adv('2026-01-19', 3, [['2026-01-12', '7/7/7'], ['2025-01-20', '9/9/9'], ['2025-01-13', '8/8/8']], { days });
-  assert.deepEqual([y.reason, y.next.levels, y.year.date, y.diff], ['year', [8, 8, 8], '2025-01-20', -24]);
+  assert.deepEqual([y.reason, y.next.levels, y.year.date, y.diff], ['up', [8, 7, 7], '2025-01-20', -24]);
   const better = adv('2026-01-19', 3, [['2026-01-12', '9/9/9'], ['2025-01-20', '8/8/8']], { days });
-  assert.deepEqual([better.next, better.diff], [null, 12]);
+  assert.deepEqual([better.next, better.diff], [{ levels: [10, 9, 9], piston: '26' }, 12]);
   // Im selben Block gerade weniger geworden: nicht antreiben
   assert.equal(adv('2026-01-19', 3, [['2026-01-12', '7/7/7'], ['2026-01-05', '8/8/8'], ['2025-01-20', '9/9/9']], { days }).next, null);
   // Blockwechsel: Maßstab ist das letzte Training mit gleich vielen Sätzen
@@ -148,25 +159,30 @@ test('Jahresplan: Kalenderwochen und Blockwechsel', () => {
   assert.deepEqual(p('2026-06-21'), [5, 4, '2026-06-22']);
   assert.deepEqual(p('2026-06-22'), [6, 6, '2026-07-27']);
   assert.deepEqual(p('2026-10-05'), [9, 8, '2026-11-09']);
-  assert.deepEqual(p('2026-12-23'), [10, 4, '2027-01-04']);
-  assert.deepEqual(p('2027-01-04'), [1, 6, '2027-02-08']);
+  assert.deepEqual(p('2026-12-27'), [10, 4, '2026-12-28']);
+  // Am 29.12.2026 so in mike5 abgelesen: 6 Sätze, 60, 26, 37, 100, 14
+  assert.deepEqual(p('2026-12-28'), [1, 6, '2027-02-01']);
+  assert.deepEqual(planFor('2027-01-01').ex, ['60', '26', '37', '100', '14']);
+  assert.deepEqual([planFor('2026-12-28').week, planFor('2026-12-28').blockWeek, planFor('2027-01-04').blockWeek], [53, 1, 2]);
+  assert.deepEqual([p('2024-12-29')[0], p('2024-12-30')[0], p('2025-12-28')[0], p('2025-12-29')[0]], [10, 1, 10, 1]);
 });
 test('Pausenreduzierung ab Woche 4, eigene Zeiten haben Vorrang', () => {
   const at = (d, own) => { const p = planFor(d); const profile = profileFor(p.sets, own); return timesFor(profile, p.blockWeek >= profile?.lateFrom); };
-  assert.deepEqual(at('2027-01-04'), { work: 30, rest: 50 });
-  assert.deepEqual(at('2027-01-24'), { work: 30, rest: 50 });
-  assert.deepEqual(at('2027-01-25'), { work: 30, rest: 40 });
-  assert.deepEqual(at('2027-02-07'), { work: 30, rest: 40 });
-  assert.equal(at('2027-02-08'), null);
-  assert.deepEqual([at('2027-04-19'), at('2027-05-17')], [{ work: 20, rest: 10 }, { work: 20, rest: 10 }]);
-  assert.equal(at('2026-12-23').rest, 80);
+  assert.deepEqual(at('2026-12-28'), { work: 30, rest: 50 });
+  assert.deepEqual(at('2027-01-17'), { work: 30, rest: 50 });
+  assert.deepEqual(at('2027-01-18'), { work: 30, rest: 40 });
+  assert.deepEqual(at('2027-01-31'), { work: 30, rest: 40 });
+  assert.deepEqual([at('2027-02-01'), at('2027-02-22')], [{ work: 80, rest: 100 }, { work: 80, rest: 80 }]);
+  assert.deepEqual([at('2027-03-08'), at('2027-04-05')], [{ work: 40, rest: 60 }, { work: 40, rest: 60 }]);
+  assert.deepEqual([at('2027-04-12'), at('2027-05-10')], [{ work: 20, rest: 10 }, { work: 20, rest: 10 }]);
+  assert.deepEqual([at('2027-05-17').rest, at('2027-06-07').rest], [80, 60]);
   assert.equal(at('2027-01-25', { work: 30, rest: 50 }).rest, 40);
   assert.equal(at('2027-01-25', { work: 30, rest: 60 }).rest, 60);
   assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 50 }).rest, 50);
   assert.equal(at('2027-01-25', { work: 30, rest: 50, late: 0 }).rest, 0);
   assert.equal(at('2027-01-25', null), null);
   const early = { work: 30, rest: 50, late: 35, lateFrom: 2 };
-  assert.deepEqual([at('2027-01-04', early).rest, at('2027-01-11', early).rest], [50, 35]);
+  assert.deepEqual([at('2026-12-28', early).rest, at('2027-01-04', early).rest], [50, 35]);
 });
 test('Eigene Intervalle: Name, Pausenreduzierung, Wochen ab Start', () => {
   const i = ownInterval({ sets: '7', work: '45', rest: '60', late: '35', lateFrom: '3' });
