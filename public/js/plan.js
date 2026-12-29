@@ -111,17 +111,99 @@ export function parsePlan(text) {
   } catch { return null; }
 }
 
-// Jahresplan mit dem, was mike5 zuletzt gezeigt hat. synced: { weeks: { Montag: Plan }, blocks: { Block: Plan } }.
-// Für abgeglichene Wochen gilt mike5 genau. Für andere Wochen desselben Blocks gelten dessen
-// Übungen und Satzzahl, so übernimmt der Jahresplan Änderungen auch für das nächste Jahr.
-export function mergePlan(iso, synced) {
+// Jahresplan mit dem, was mike5 zuletzt gezeigt hat, und eigenen Änderungen.
+//   synced: { weeks: { Montag: Plan }, blocks: { Block: Plan } }. Für abgeglichene Wochen gilt mike5
+//   genau. Für andere Wochen desselben Blocks gelten dessen Übungen und Satzzahl, so übernimmt der
+//   Jahresplan Änderungen auch für das nächste Jahr.
+//   own: { Block: { ex: { Tag 0 bis 4: Übung }, sets } }, nur was die Person selbst geändert hat. Das geht vor.
+// base ist die Vorgabe ohne eigene Änderungen, live der mike5-Plan der Woche, solange die Satzzahl passt.
+export function mergePlan(iso, synced, own) {
   const plan = planFor(iso);
-  const weeks = synced?.weeks ?? {}, blocks = synced?.blocks ?? {};
-  const live = weeks[weekStart(iso)] ?? null;
-  const from = live ?? blocks[plan.block];
-  const following = blocks[(plan.block % BLOCKS.length) + 1];
-  return { ...plan, ...(from && { ex: from.ex, sets: from.sets }), nextSets: following?.sets ?? plan.nextSets, live };
+  const blocks = synced?.blocks ?? {};
+  const live = synced?.weeks?.[weekStart(iso)] ?? null;
+  const base = blockPlan(plan.block, live ?? blocks[plan.block]);
+  const { ex, sets } = withOwn(base, own?.[plan.block]);
+  const after = (plan.block % BLOCKS.length) + 1;
+  return { ...plan, ex, sets, base, live: live?.sets === sets ? live : null, tips: live,
+    nextSets: withOwn(blockPlan(after, blocks[after]), own?.[after]).sets };
 }
+export const blockPlan = (block, from) => ({ ex: from?.ex ?? BLOCKS[block - 1].ex, sets: from?.sets ?? BLOCKS[block - 1].sets });
+export const withOwn = (base, own) => ({ ex: base.ex.map((id, i) => own?.ex?.[i] ?? id), sets: own?.sets ?? base.sets });
+
+// Ändert den eigenen Plan. value null oder gleich der Vorgabe nimmt die Änderung zurück.
+export function editPlan(own, block, base, slot, value) {
+  const now = { ex: { ...own?.[block]?.ex }, sets: own?.[block]?.sets ?? null };
+  if (slot === 'sets') now.sets = value === base.sets ? null : value;
+  else if (value == null || value === base.ex[slot]) delete now.ex[slot]; else now.ex[slot] = value;
+  const next = { ...own, [block]: now };
+  if (!Object.keys(now.ex).length && now.sets == null) delete next[block];
+  return next;
+}
+// Eigener Plan aus der Datenbank: nur was gültig ist
+export function cleanPlan(raw) {
+  const out = {};
+  for (let b = 1; b <= BLOCKS.length; b++) {
+    const ex = Object.fromEntries(Object.entries(raw?.[b]?.ex ?? {}).filter(([i, id]) => /^[0-4]$/.test(i) && /^\d{1,3}$/.test(id)));
+    const sets = int(raw?.[b]?.sets, 1, 12);
+    if (Object.keys(ex).length || sets) out[b] = { ex, sets };
+  }
+  return out;
+}
+
+// ---------- Aus dem Training lernen ----------
+// Erledigt ist ein Tag mit der geplanten Übung oder einer anderen Grundübung desselben Bereichs
+export const slotLogs = (logs, slot, id) => logs.filter((l) => (id && l.exerciseId === id) || (l.group === PLAN_GROUPS[slot] && !l.isExtra));
+
+// Rückblick auf den Block, in dem iso liegt. planAt liefert den Plan eines Tages, setsOf die Satzzahl eines Eintrags.
+// Je Bereich: in wie vielen Wochen trainiert. Dazu höchstens ein Vorschlag für das nächste Mal:
+//   replace: eine andere Übung kam öfter und mindestens zweimal dran · sets: meist andere Satzzahl
+//   skipped: in höchstens einem Drittel der Wochen trainiert, also vielleicht die falsche Übung
+export function reviewBlock(logs, iso, planAt, setsOf) {
+  const { block, blockWeek, next } = planAt(iso);
+  const start = addDays(weekStart(iso), -7 * (blockWeek - 1));
+  const weeks = Math.round((fromIso(next) - fromIso(start)) / 6048e5);
+  const inside = logs.filter((l) => l.date >= start && l.date < next);
+  if (new Set(inside.map((l) => l.date)).size < 5) return null;
+  const plan = planAt(addDays(next, -7));
+  const rows = PLAN_GROUPS.map((group, slot) => {
+    const planned = plan.ex[slot], count = new Map();
+    let done = 0;
+    for (let w = 0; w < weeks; w++) {
+      const monday = addDays(start, w * 7);
+      const hits = slotLogs(inside.filter((l) => l.date >= monday && l.date < addDays(monday, 7)), slot, planned);
+      if (hits.length) done++;
+      for (const id of new Set(hits.map((l) => l.exerciseId).filter(Boolean))) count.set(id, (count.get(id) ?? 0) + 1);
+    }
+    const [other, times] = [...count].filter(([id]) => id !== planned).sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+    return { group, slot, planned, done, other, times, kept: count.get(planned) ?? 0 };
+  });
+  const swap = rows.filter((r) => r.times >= 2 && r.times > r.kept).sort((a, b) => b.times - a.times)[0];
+  const main = inside.filter((l) => !l.isExtra && plan.ex.includes(l.exerciseId));
+  const counts = new Map();
+  for (const l of main) { const n = setsOf(l); if (n >= 3) counts.set(n, (counts.get(n) ?? 0) + 1); }
+  const [sets, often] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [plan.sets, 0];
+  const skipped = rows.filter((r) => r.done <= weeks / 3).sort((a, b) => a.done - b.done)[0];
+  const advice = swap ? { type: 'replace', slot: swap.slot, from: swap.planned, to: swap.other, times: swap.times }
+    : sets !== plan.sets && often >= 5 && often > main.length / 2 ? { type: 'sets', from: plan.sets, to: sets, times: often, of: main.length }
+      : skipped ? { type: 'skipped', slot: skipped.slot, from: skipped.planned, times: skipped.done } : null;
+  return { block, start, next, weeks, rows, advice };
+}
+
+// Was am Wochenende nachzuholen ist: höchstens so viele Bereiche, wie Tage bleiben und zum Wochenziel
+// fehlen. Zuerst, was in den letzten fünf Wochen am seltensten dran war. Nur wenn die Woche begonnen wurde.
+export function catchUp(logs, iso, plan, goal) {
+  const left = 7 - ((fromIso(iso).getDay() + 6) % 7);
+  if (left > 2) return [];
+  const monday = weekStart(iso);
+  const week = logs.filter((l) => l.date >= monday && l.date <= iso);
+  const days = new Set(week.map((l) => l.date));
+  const free = Math.min(left - (days.has(iso) ? 1 : 0), goal - days.size);
+  if (!days.size || free <= 0) return [];
+  const recent = logs.filter((l) => l.date >= addDays(monday, -35) && l.date < monday);
+  return PLAN_GROUPS.map((group, slot) => ({ group, slot, id: plan.ex[slot], n: new Set(slotLogs(recent, slot, plan.ex[slot]).map((l) => l.date)).size }))
+    .filter((r) => !slotLogs(week, r.slot, r.id).length).sort((a, b) => a.n - b.n || a.slot - b.slot).slice(0, free);
+}
+
 export function addSynced(synced, plan, iso) {
   const weeks = Object.entries({ ...synced?.weeks, [weekStart(iso)]: plan }).sort().slice(-60);
   return { weeks: Object.fromEntries(weeks), blocks: { ...synced?.blocks, [planFor(iso).block]: { ex: plan.ex, sets: plan.sets } } };

@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
 import * as M from './mike5.js';
-import { planFor, mergePlan, addSynced, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
+import { planFor, mergePlan, addSynced, blockPlan, withOwn, editPlan, cleanPlan, slotLogs, reviewBlock, catchUp, BLOCKS, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -23,12 +23,13 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const me = () => app.account.name;
 const mine = () => app.logs.filter((l) => l.userId === me());
 const step = () => (app.settings.half ? 0.5 : 1);
+const planAt = (date) => mergePlan(date, app.settings.mike5, app.account.plan);
 // Aktuelles Intervall: aus dem Jahresplan oder ein selbst angelegtes. times fehlt, solange
 // Arbeits- und Pausenzeit für diese Satzzahl nicht bekannt sind. key steht für einen
 // Durchlauf des Intervalls, week für die Woche darin.
 function currentInterval(date = app.date) {
   const own = app.settings.intervals.find((i) => i.id === app.settings.active);
-  const plan = mergePlan(date, app.settings.mike5);
+  const plan = planAt(date);
   const known = profileFor(plan.sets, app.settings.times[plan.sets]);
   const run = own
     ? { own, sets: own.sets, profile: profileFor(own.sets, own), week: intervalWeek(own.start, date), key: `${own.id}|${own.start}` }
@@ -171,7 +172,7 @@ function newBlock(ex, isExtra) {
 }
 
 // Ein einzelner Wert bei einer Grundübung steht für alle Sätze: So sind ältere Einträge abgekürzt
-const setsOf = (l) => (l.levels.length === 1 && !l.isExtra && l.date ? mergePlan(l.date, app.settings.mike5).sets : l.levels.length);
+const setsOf = (l) => (l.levels.length === 1 && !l.isExtra && l.date ? planAt(l.date).sets : l.levels.length);
 const listLevels = (levels, piston) => `${levels.map(level).join(' / ')}${piston ? ` mit P${piston}` : ''}`;
 
 // Hinweis über den Sätzen: letztes Training, Vorjahr und ein Vorschlag mit Begründung
@@ -302,7 +303,7 @@ const SYNC_AFTER = 6 * 36e5;
 
 // Zusatzübungen, die mike5 für den Wochentag vorsieht, Wochenende wie dort wie Freitag
 function mike5Tips() {
-  const { live } = mergePlan(app.date, app.settings.mike5);
+  const live = planAt(app.date).tips;
   const day = Math.min(4, (L.fromIso(app.date).getDay() + 6) % 7);
   return live ? [...new Set([...live.extra[day], ...live.core[day]])] : [];
 }
@@ -368,8 +369,8 @@ function mike5Panel() {
 }
 
 // ---------- Training ----------
-function addBlock(ex) {
-  app.blocks.push(newBlock(ex, app.blocks.length > 0));
+function addBlock(ex, isExtra = app.blocks.length > 0) {
+  app.blocks.push(newBlock(ex, isExtra));
   saveDraft(); refresh();
   main.querySelector('.block:last-of-type')?.scrollIntoView({ block: 'nearest' });
 }
@@ -386,6 +387,83 @@ function weekPanel() {
       h('span', { class: 'muted num' }, `${done} von ${goal}`)),
     h('div', { class: 'week' }, n.map((d) => h('div', { class: `${days.has(d) ? 'done' : ''} ${d === today ? 'today' : ''}`, 'aria-label': `${fmtDate(d)}${days.has(d) ? ', trainiert' : ''}` },
       fmtDate(d, { weekday: 'short' }), h('i', { class: 'num' }, L.fromIso(d).getDate())))));
+}
+
+// ---------- Jahresplan: lernen und bearbeiten ----------
+async function changePlan(block, base, slot, value, text) {
+  const before = app.account.plan;
+  const store = async (plan) => {
+    const old = app.account.plan;
+    app.account.plan = plan; refresh();
+    try { return await S.savePlan(me(), plan); } catch (e) { app.account.plan = old; refresh(); throw e; }
+  };
+  try {
+    const state = await store(editPlan(before, block, base, slot, value));
+    toast(stateText(state, text), { action: 'Rückgängig', onAction: () => store(before).catch((e) => toast(explain(e), { error: true })) });
+  } catch (e) { toast(explain(e), { error: true }); }
+}
+const baseOf = (block) => blockPlan(block, app.settings.mike5?.blocks?.[block]);
+const exName = (id) => (id ? app.catalog.get(id)?.name ?? `Nr. ${id}` : 'keine Übung');
+
+// Rückblick am letzten Wochenende eines Blocks und in der ersten Woche danach, bis er weggetippt wird
+function reviewPanel() {
+  const today = L.isoDate();
+  const now = planAt(today);
+  const ending = L.daysBetween(today, now.next) <= 2;
+  if (!ending && now.blockWeek > 1) return null;
+  const review = reviewBlock(mine(), ending ? today : L.addDays(L.weekStart(today), -1), planAt, setsOf);
+  if (!review || app.settings.reviewed === review.start) return null;
+  const { block, weeks, rows, advice } = review;
+  const close = () => { app.settings.reviewed = review.start; saveSettings(); refresh(); };
+  const group = advice?.slot != null && GROUPS[PLAN_GROUPS[advice.slot]].name;
+  const apply = (slot, value, text) => { close(); changePlan(block, baseOf(block), slot, value, text); };
+  const A = advice && {
+    replace: () => [advice.from ? `Für ${group} hast du ${advice.times} Mal ${exName(advice.to)} statt ${exName(advice.from)} gemacht. Beim nächsten Mal gleich so planen?`
+      : `Für ${group} fehlt in Block ${block} noch eine Übung. Du hast ${advice.times} Mal ${exName(advice.to)} gemacht. Beim nächsten Mal gleich so planen?`,
+    'So planen', () => apply(advice.slot, advice.to, `Block ${block}: ${exName(advice.to)} ist eingeplant.`)],
+    sets: () => [`Du hast meist ${advice.to} statt ${plural(advice.from, 'Satz', 'Sätze')} gemacht (${advice.times} von ${advice.of} Trainings). Beim nächsten Mal mit ${advice.to} planen?`,
+      `Mit ${advice.to} planen`, () => apply('sets', advice.to, `Block ${block} hat jetzt ${plural(advice.to, 'Satz', 'Sätze')}.`)],
+    skipped: () => [`${group} ${advice.times ? `war nur ${advice.times} Mal dran` : 'fehlte ganz'}${advice.from ? `, geplant war ${exName(advice.from)}` : ''}. Vielleicht passt dir eine andere Übung besser?`,
+      'Andere Übung wählen', () => pickExercise((ex) => apply(advice.slot, ex.id, `Block ${block}: ${ex.name} ist eingeplant.`), PLAN_GROUPS[advice.slot])],
+  }[advice.type]();
+  return h('section', { class: 'panel stack' }, h('h2', {}, `Rückblick auf Block ${block}`),
+    h('div', { class: 'meters' }, rows.map((r) => h('div', { class: 'meter' }, h('span', {}, GROUPS[r.group].name), h('div', {}, h('i', { style: `display:block;width:${(r.done / weeks) * 100}%` })), h('span', { class: 'num' }, r.done)))),
+    h('p', { class: 'small muted' }, `Trainierte Wochen je Bereich, von ${weeks}.`),
+    A && h('p', {}, A[0]),
+    h('div', { class: 'row' }, A && button(A[1], A[2], 'btn btn-primary'), button(A ? 'Plan so lassen' : 'Verstanden', close, 'btn')));
+}
+
+function catchUpPanel() {
+  const list = catchUp(mine(), app.date, planAt(app.date), app.settings.goal)
+    .filter((r) => !app.blocks.some((b) => b.exerciseId === r.id || (!b.isExtra && app.catalog.get(b.exerciseId)?.group === r.group)));
+  if (!list.length) return null;
+  return h('section', { class: 'panel stack' }, h('h2', {}, 'Am Wochenende nachholen'),
+    h('p', { class: 'muted' }, list.length > 1 ? 'Das kam diese Woche noch nicht dran, eines pro Tag:' : 'Das kam diese Woche noch nicht dran:'),
+    h('div', { class: 'big5' }, list.map((r) => {
+      const ex = r.id && app.catalog.get(r.id);
+      return h('button', { type: 'button', onclick: () => (ex ? addBlock(ex, false) : pickExercise((e) => addBlock(e, false), r.group)) },
+        h('b', {}, ex ? ex.name : `${GROUPS[r.group].big5} auswählen`), h('span', { class: 'small muted' }, GROUPS[r.group].name));
+    })));
+}
+
+function planEditor() {
+  const now = planAt(L.isoDate()).block;
+  const block = app.planBlock ?? now;
+  const base = baseOf(block);
+  const own = app.account.plan?.[block];
+  const plan = withOwn(base, own);
+  const counts = [...new Set([...Object.keys(TIMES).map(Number), base.sets, plan.sets])].sort((a, b) => a - b);
+  return h('section', { class: 'panel stack' }, h('h2', {}, 'Jahresplan'),
+    h('div', { class: 'fields' },
+      select('Block', String(block), BLOCKS.map((_, i) => [String(i + 1), `Block ${i + 1}${i + 1 === now ? ' (läuft)' : ''}`]), (v) => { app.planBlock = Number(v); refresh(); }),
+      select('Sätze', String(plan.sets), counts.map((n) => [String(n), `${n}${n === base.sets ? ' (Vorgabe)' : ''}`]), (v) => changePlan(block, base, 'sets', Number(v), `Block ${block} hat jetzt ${plural(Number(v), 'Satz', 'Sätze')}.`))),
+    h('div', { class: 'big5' }, PLAN_GROUPS.map((g, i) => h('div', { class: 'big5-row' },
+      h('button', { type: 'button', onclick: () => pickExercise((ex) => changePlan(block, base, i, ex.id, `Block ${block}: ${ex.name} ist eingeplant.`), g) },
+        h('span', { class: 'day-name muted small' }, ['Mo', 'Di', 'Mi', 'Do', 'Fr'][i]),
+        h('span', { class: 'grow' }, h('b', {}, plan.ex[i] ? exName(plan.ex[i]) : `${GROUPS[g].big5} auswählen`),
+          own?.ex?.[i] && h('span', { class: 'small muted' }, h('br'), `Vorgabe: ${exName(base.ex[i])}`))),
+      own?.ex?.[i] && iconButton('close', `${GROUPS[g].name}: zurück zur Vorgabe`, () => changePlan(block, base, i, null, 'Zurück zur Vorgabe.'))))),
+    h('p', { class: 'small muted' }, 'Deine Änderungen gelten jedes Jahr und auf allen Geräten. Sie gehen auch dem Abgleich mit mike5 vor.'));
 }
 
 // ---------- Zusatzübungen: Intervall und Timer ----------
@@ -458,7 +536,7 @@ function intensity(sets) {
 }
 
 function planPanel() {
-  const plan = mergePlan(app.date, app.settings.mike5);
+  const plan = planAt(app.date);
   const interval = currentInterval();
   const { sets, times, own } = interval;
   const nextTimes = profileFor(plan.nextSets, app.settings.times[plan.nextSets]);
@@ -467,7 +545,7 @@ function planPanel() {
   const logs = mine().filter((l) => l.date && L.weekStart(l.date) === monday);
   const rows = PLAN_GROUPS.map((g, i) => {
     const ex = plan.ex[i] && app.catalog.get(plan.ex[i]);
-    return { g, ex, day: L.addDays(monday, i), done: logs.some((l) => (ex && l.exerciseId === ex.id) || (l.group === g && !l.isExtra)) };
+    return { g, ex, day: L.addDays(monday, i), done: slotLogs(logs, i, plan.ex[i]).length > 0 };
   });
   const next = rows.find((r) => r.day === app.date && !r.done) ?? rows.find((r) => !r.done);
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
@@ -479,12 +557,12 @@ function planPanel() {
     !own && plan.live?.intensity && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, 'Intensität je Satz: ', h('b', { class: 'num' }, `${plan.live.intensity.join(' / ')} %`)),
     TIMES[sets] && h('p', { class: 'small muted', style: 'margin:0 0 .6rem' }, intensity(sets)),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
-    h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
+    h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise((ex) => addBlock(ex), r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
       h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
     h('p', { class: 'small muted', style: 'margin-top:.6rem' }, own ? `Ab ${shortDate(plan.next)} neuer Block mit anderen Übungen. Dein Intervall bleibt.` : `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen${nextTimes ? `: ${bothRests(nextTimes)}` : ''}.`),
-    h('p', { class: 'small muted', style: 'margin-top:.3rem' }, plan.live ? 'Diese Woche mit mike5 abgeglichen.' : !mike5Token() && button('Mit mike5 abgleichen', () => show('more'), 'btn-link inline')),
+    h('p', { class: 'small muted', style: 'margin-top:.3rem' }, plan.tips ? 'Diese Woche mit mike5 abgeglichen.' : !mike5Token() && button('Mit mike5 abgleichen', () => show('more'), 'btn-link inline')),
     h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
 }
 
@@ -611,9 +689,9 @@ function renderTrain() {
           history: () => mine().filter((l) => l.exerciseId === b.exerciseId && l.date <= app.date),
         })),
         h('div', { class: 'savebar' },
-          button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise(addBlock, null, app.blocks.length ? mike5Tips() : []), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
+          button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise((ex) => addBlock(ex), null, app.blocks.length ? mike5Tips() : []), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
           app.blocks.length > 0 && save)),
-      h('div', { class: 'stack' }, planPanel(), weekPanel())),
+      h('div', { class: 'stack' }, reviewPanel(), catchUpPanel(), planPanel(), weekPanel())),
   ];
 }
 const enrich = (l) => ({ ...l, group: app.catalog.get(l.exerciseId)?.group ?? null, key: `#${l.exerciseId}` });
@@ -1034,6 +1112,7 @@ function renderMore() {
       h('p', { class: 'small muted' }, 'Neuere Geräte rasten auch zwischen den Stufen ein, zum Beispiel bei S7,5.'),
       number('Trainingstage pro Woche', s.goal, 1, 7, (n) => { s.goal = n; }),
       h('p', { class: 'small muted' }, 'Die Einstellungen gelten für dein Konto auf diesem Gerät.')),
+    planEditor(),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Intervall'),
       intervalList(),
       h('h3', {}, 'Zeiten im Jahresplan'),
@@ -1077,7 +1156,7 @@ async function start() {
   try {
     const [account, catalog] = await Promise.all([S.loadAccount(name), S.loadCatalog()]);
     if (!account) { S.session.end(); renderLogin(); toast('Dieses Konto gibt es nicht. Melde dich neu an.', { error: true }); return; }
-    app.account = account;
+    app.account = { ...account, plan: cleanPlan(account.plan) };
     app.catalog = catalog;
     app.settings = { ...DEFAULTS, ...S.local.get(`eh_settings_${name}`, {}) };
     // Bis Version 12 gab es genau ein eigenes Intervall. Es wandert in die neue Liste.

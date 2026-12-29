@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
+import { editPlan, cleanPlan, reviewBlock, catchUp, parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -236,4 +236,57 @@ test('mike5: Zeiten der Woche mit normaler und verkürzter Pause', () => {
   assert.deepEqual(liveProfile({ work: 30, rest: 40, phase: 4 }, known), { work: 30, rest: 50, late: 40, lateFrom: 4 });
   assert.deepEqual(liveProfile({ work: 45, rest: 60, phase: 1 }, known), { work: 45, rest: 60, late: 60, lateFrom: 4 });
   assert.deepEqual(liveProfile({ work: 45, rest: 60, phase: 4 }, null), { work: 45, rest: 60, late: 60, lateFrom: 4 });
+});
+
+// ---------- Lernender Jahresplan ----------
+const entry = (date, exerciseId, sets = 6, isExtra = false) => ({ date, exerciseId, group: cat.get(exerciseId).group, isExtra, levels: Array(sets).fill(7) });
+// Block 1 vom 28.12.2026 bis 31.1.2027: je Woche die genannten Übungen ab Montag
+const block1 = (...ids) => [0, 1, 2, 3, 4].flatMap((w) => ids.map((id, d) => id && entry(L.addDays('2026-12-28', w * 7 + d), id)).filter(Boolean));
+const review = (logs, own) => reviewBlock(logs, '2027-01-31', (d) => mergePlan(d, null, own), (l) => l.levels.length);
+
+test('Eigener Plan: geht vor, auch vor mike5, und lässt sich zurücknehmen', () => {
+  const base = { ex: BLOCKS[0].ex, sets: 6 };
+  let own = editPlan({}, 1, base, 1, '27');
+  own = editPlan(own, 1, base, 'sets', 5);
+  assert.deepEqual([mergePlan('2027-01-05', null, own).ex[1], mergePlan('2027-01-05', null, own).sets, mergePlan('2027-02-02', null, own).ex[1]], ['27', 5, '21']);
+  const synced = addSynced(null, parsePlan(mike5()), '2027-01-05');
+  const m = mergePlan('2027-01-05', synced, own);
+  assert.deepEqual([m.ex[1], m.base.ex[1], m.live, m.tips.sets], ['27', '26', null, 6]);
+  assert.equal(mergePlan('2026-12-01', null, own).nextSets, 5);
+  own = editPlan(editPlan(own, 1, base, 1, '26'), 1, base, 'sets', 6);
+  assert.deepEqual(own, {});
+  assert.deepEqual(cleanPlan({ 1: { ex: { 1: '27', 9: '1', 2: '<b>' }, sets: 99 }, 11: { sets: 4 }, 3: 'x' }), { 1: { ex: { 1: '27' }, sets: null } });
+  assert.deepEqual(cleanPlan(null), {});
+});
+test('Rückblick: höchstens ein Vorschlag, Ersatz vor Satzzahl vor Ausgelassenem', () => {
+  const all = review(block1('60', '26', '37', '100', '14'));
+  assert.deepEqual([all.block, all.start, all.weeks, all.rows.map((x) => x.done), all.advice], [1, '2026-12-28', 5, [5, 5, 5, 5, 5], null]);
+  assert.deepEqual(review(block1('60', '27', '37', '100', null)).advice, { type: 'replace', slot: 1, from: '26', to: '27', times: 5 });
+  assert.deepEqual(review(block1('60', null, '37', '100', '14')).advice, { type: 'skipped', slot: 1, from: '26', times: 0 });
+  const four = block1('60', '26', '37', '100', '14').map((l) => ({ ...l, levels: [7, 7, 7, 7] }));
+  assert.deepEqual(review(four).advice, { type: 'sets', from: 6, to: 4, times: 25, of: 25 });
+  // Zusatzübungen und einmaliger Ersatz ändern nichts, zu wenig Training ergibt keinen Rückblick
+  assert.equal(review([...block1('60', '26', '37', '100', '14'), entry('2027-01-05', '27', 3, true), entry('2027-01-12', '27')]).advice, null);
+  assert.equal(review(block1('60').slice(0, 3)), null);
+  // Übernommener Vorschlag kommt nicht wieder
+  assert.equal(review(block1('60', '27', '37', '100', '14'), { 1: { ex: { 1: '27' } } }).advice, null);
+});
+test('Rückblick: füllt fehlende Übungen der Blöcke 7 bis 10', () => {
+  const logs = [0, 1, 2].flatMap((w) => [entry(L.addDays('2027-07-26', w * 7), '53', 3), entry(L.addDays('2027-07-27', w * 7), '27', 3)]);
+  const x = reviewBlock(logs, '2027-08-28', (d) => mergePlan(d), (l) => l.levels.length);
+  assert.deepEqual([x.block, x.advice], [7, { type: 'replace', slot: 1, from: null, to: '27', times: 3 }]);
+});
+test('Nachholen: nur am Wochenende, nach Wochenziel und Seltenheit', () => {
+  const plan = planFor('2027-01-09');
+  const week = [entry('2027-01-04', '60'), entry('2027-01-06', '37'), entry('2027-01-07', '100')];
+  const before = [entry('2026-12-29', '26')];
+  const ids = (logs, d, goal = 5) => catchUp(logs, d, plan, goal).map((x) => x.id);
+  assert.deepEqual(ids([...before, ...week], '2027-01-09'), ['14', '26']);
+  assert.deepEqual(ids([...before, ...week], '2027-01-10'), ['14']);
+  assert.deepEqual(ids([...before, ...week], '2027-01-09', 4), ['14']);
+  assert.deepEqual(ids(week, '2027-01-09', 3), []);
+  assert.deepEqual(ids(week, '2027-01-08'), []);
+  assert.deepEqual(ids(before, '2027-01-09'), []);
+  assert.deepEqual(ids([...week, entry('2027-01-09', '14')], '2027-01-09'), ['26']);
+  assert.deepEqual(ids([...week, entry('2027-01-10', '14')], '2027-01-10'), []);
 });
