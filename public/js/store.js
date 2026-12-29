@@ -113,8 +113,11 @@ export async function loadAccount(name) {
   const doc = await fetchUser(name);
   if (!doc.exists) return null;
   upgrade(name, doc.data()).catch(() => {});
-  return { name, isMaster: doc.data().role === 'master', teamCode: doc.data().team ?? null };
+  return { name, isMaster: doc.data().role === 'master', teamCode: doc.data().team ?? null, plan: doc.data().plan ?? null };
 }
+
+// Eigene Änderungen am Jahresplan, damit sie auf allen Geräten gelten
+export const savePlan = (name, plan) => settle(users.doc(name).update({ plan }));
 
 export async function userExists(rawName) {
   return (await fetchUser(cleanName(rawName))).exists;

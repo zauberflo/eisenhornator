@@ -37,6 +37,10 @@ Beides gehört zusammen: Die Regeln lassen nur noch gehashte Passwörter zu, die
 
 In der Firebase-Konsole unter Firestore, `users`, dein Nutzername: Feld `role` auf `master` setzen. Aus der App heraus geht das absichtlich nicht.
 
+## Lernender Jahresplan
+
+`plan.js` enthält die Vorgabe. Darüber liegt, was mike5 zuletzt gezeigt hat (nur auf dem Gerät), und darüber die eigenen Änderungen (im Konto, `users/<Name>`, Feld `plan`). Von selbst ändert die App nichts: Am Blockende zeigt sie einen Rückblick mit höchstens einem Vorschlag, am Wochenende bietet sie Ausgelassenes an.
+
 ## Abgleich mit mike5
 
 Unter „Mehr“ kann sich jede Person mit dem eigenen mike5-Konto verbinden. Das Passwort geht direkt vom Gerät an eisenhorn.com und wird nicht gespeichert, auf dem Gerät bleibt nur ein Sitzungs-Token. Gelesen wird der laufende Wochenplan, geschrieben wird nichts. Der Zugang ist nicht offiziell dokumentiert. Fällt er aus, gilt der Jahresplan aus `plan.js` mit dem zuletzt geladenen Stand.
