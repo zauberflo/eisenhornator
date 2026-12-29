@@ -5,6 +5,8 @@ serviceAccountKey.json
 !firestore.indexes.json
 !package.json
 *.csv
+# Trainingsdaten gehören nicht ins Repository
+*.xlsx
 .firebase/
 node_modules/
 __pycache__/
