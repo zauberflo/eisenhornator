@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
 import * as M from './mike5.js';
-import { planFor, mergePlan, addSynced, blockPlan, withOwn, editPlan, cleanPlan, slotLogs, reviewBlock, catchUp, BLOCKS, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
+import { planFor, extrasFor, mergePlan, addSynced, blockPlan, withOwn, editPlan, cleanPlan, slotLogs, reviewBlock, catchUp, BLOCKS, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -55,8 +55,17 @@ function timesOf(l) {
   const profile = profileFor(sets, app.settings.times[sets]);
   return timesFor(profile, plan?.sets === sets && plan.blockWeek >= profile?.lateFrom);
 }
-// Intervall einer Zusatzübung, je Übung gemerkt
-const extraOf = (block) => pickExtra(app.settings.extras, app.settings.extraFor[block.exerciseId]);
+// Zusatzübungen aus mike5 für den Trainingstag
+const mike5Extras = () => extrasFor(planAt(app.date).tips, app.date);
+const mike5Times = (id) => { const m = mike5Extras(); return m.times && m.assist.includes(id) ? { ...m.times, id: 'mike5', name: 'mike5' } : null; };
+const isCore = (id) => { const m = mike5Extras(); return m.core.includes(id) && !m.assist.includes(id); };
+// Intervall einer Zusatzübung, je Übung gemerkt. Ohne eigene Wahl gilt mike5: Assistance mit dem
+// Intervall von dort, Core ohne Zeiten. Sonst das erste eigene Intervall.
+function extraOf({ exerciseId: id }) {
+  const pick = app.settings.extraFor[id];
+  const fromMike5 = (!pick || pick === 'mike5') && mike5Times(id);
+  return fromMike5 || pickExtra(app.settings.extras, pick ?? (isCore(id) ? 'none' : undefined));
+}
 const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
@@ -165,9 +174,11 @@ function newBlock(ex, isExtra) {
   const { sets } = currentInterval();
   // Voreingestellt ist immer das letzte Training dieser Übung, auch bei anderer Satzzahl
   const last = all.find((l) => l.levels.length);
+  // Zusatzübungen aus mike5: Satzzahl von dort, bei Core ein Satz bis nichts mehr geht
+  const planned = isExtra ? extraOf({ exerciseId: ex.id })?.sets ?? (!last && isCore(ex.id) ? 1 : null) : sets;
   return {
     exerciseId: ex.id, name: ex.name, piston: last?.piston ?? '26', height: last?.height ?? null,
-    levels: isExtra && last ? [...last.levels] : L.resizeLevels(last?.levels ?? [], sets), isExtra, notes: '', touched: false,
+    levels: !planned && last ? [...last.levels] : L.resizeLevels(last?.levels ?? [], planned ?? sets), isExtra, notes: '', touched: false,
   };
 }
 
@@ -248,7 +259,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
       cells = block.levels.map((_, i) => {
         const lv = h('strong', { class: 'num' });
         const kg = h('span', { class: 'kg num' });
-        const live = !block.isExtra && history && currentInterval().live;
+        const live = history && (block.isExtra ? extraOf(block) : currentInterval().live);
         const goal = live?.intensity?.length === block.levels.length && live.intensity[i];
         return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}${goal ? `, ${goal} %` : ''}`), lv, kg,
           h('div', {}, button('−', () => change(i, -1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe runter` }),
@@ -292,7 +303,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
       h('div', { class: 'field' }, h('span', {}, 'Sätze'), h('div', { class: 'stepper' },
         button('−', () => resize(-1), 'step', { 'aria-label': 'Ein Satz weniger' }), count, button('+', () => resize(1), 'step', { 'aria-label': 'Ein Satz mehr' })))),
     extra, sets,
-    h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; drawExtra(); onChange(); } }), 'Zusatzübung'),
+    h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; drawExtra(); cells = []; draw(); onChange(); } }), 'Zusatzübung'),
       h('input', { type: 'text', 'aria-label': 'Notiz', placeholder: 'Notiz', maxlength: 500, value: block.notes, style: 'flex:1 1 200px;width:auto', oninput: (e) => { block.notes = e.target.value; onChange(); } })));
 }
 
@@ -301,11 +312,28 @@ const mike5Key = () => `eh_mike5_${me()}`;
 const mike5Token = () => S.local.get(mike5Key(), null);
 const SYNC_AFTER = 6 * 36e5;
 
-// Zusatzübungen, die mike5 für den Wochentag vorsieht, Wochenende wie dort wie Freitag
-function mike5Tips() {
-  const live = planAt(app.date).tips;
-  const day = Math.min(4, (L.fromIso(app.date).getDay() + 6) % 7);
-  return live ? [...new Set([...live.extra[day], ...live.core[day]])] : [];
+const mike5Tips = () => { const m = mike5Extras(); return [...new Set([...m.assist, ...m.core])]; };
+
+// Assistance und Core des Tages zum Antippen
+function extrasPanel() {
+  const m = mike5Extras();
+  const done = new Set(mine().filter((l) => l.date === app.date).map((l) => l.exerciseId));
+  const part = (title, ids, text) => {
+    const list = ids.map(app.catalog.get).filter(Boolean);
+    return list.length > 0 && h('div', {}, h('h3', {}, title), text && h('p', { class: 'small muted' }, text),
+      h('div', { class: 'big5' }, list.map((ex) => {
+        const open = app.blocks.some((b) => b.exerciseId === ex.id);
+        return h('div', { class: 'big5-row' }, h('button', { type: 'button', disabled: open, onclick: () => addBlock(ex, true) },
+          h('span', { class: 'grow' }, h('b', {}, ex.name), h('span', { class: 'muted small num' }, ` Nr.\u00a0${ex.id}`)),
+          h('span', { class: 'small muted' }, done.has(ex.id) ? 'erledigt' : open ? 'gewählt' : '')), guideLink(ex));
+      })));
+  };
+  const t = m.times;
+  const parts = [
+    part('Assistance', m.assist, t && `${plural(t.sets, 'Satz', 'Sätze')} je Übung, ${seconds(t)}${t.intensity ? `. Intensität: ${t.intensity.join(' / ')} %` : ''}`),
+    part('Core', m.core, 'Jede Übung einmal, bis du nicht mehr kannst.'),
+  ].filter(Boolean);
+  return parts.length > 0 && h('section', { class: 'panel stack' }, h('h2', {}, 'Zusatzübungen von mike5'), parts);
 }
 
 let syncing = null;
@@ -320,7 +348,8 @@ function syncMike5(token = mike5Token()) {
       S.local.set(mike5Key(), next);
       app.settings.mike5 = { ...addSynced(app.settings.mike5, plan, today), at: Date.now() };
       saveSettings();
-      const moved = before.sets !== plan.sets || before.ex.join() !== plan.ex.join();
+      const extras = (p) => JSON.stringify([p.extra, p.core]);
+      const moved = before.sets !== plan.sets || before.ex.join() !== plan.ex.join() || (before.tips != null && extras(before.tips) !== extras(plan));
       if (app.view === 'train' || app.view === 'more') refresh();
       return moved;
     } catch (e) {
@@ -330,10 +359,11 @@ function syncMike5(token = mike5Token()) {
   })();
   return syncing;
 }
-// Beim Öffnen von selbst, höchstens alle sechs Stunden oder in einer neuen Woche
+// Beim Öffnen von selbst, höchstens alle sechs Stunden, in einer neuen Woche oder wenn dem
+// gespeicherten Plan das Intervall der Assistance noch fehlt (bis Version 17)
 function autoSync() {
   const { at = 0, weeks } = app.settings.mike5 ?? {};
-  if (!mike5Token() || !navigator.onLine || (Date.now() - at < SYNC_AFTER && weeks?.[L.weekStart(L.isoDate())])) return;
+  if (!mike5Token() || !navigator.onLine || (Date.now() - at < SYNC_AFTER && weeks?.[L.weekStart(L.isoDate())]?.assist !== undefined)) return;
   syncMike5().then((moved) => { if (moved) toast('mike5 hat den Plan geändert. Die Woche ist angepasst.'); })
     .catch((e) => { if (e.relogin) { toast(e.message, { error: true }); refresh(); } else console.warn(e.message); });
 }
@@ -346,14 +376,14 @@ function mike5Panel() {
     }), 'btn');
     return h('section', { class: 'panel stack' }, h('h2', {}, 'mike5'),
       h('p', {}, at ? `Verbunden. Zuletzt abgeglichen am ${new Date(at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.` : 'Verbunden.'),
-      h('p', { class: 'small muted' }, 'Übungen, Intervall und Intensität der Woche kommen beim Öffnen der App von selbst.'),
+      h('p', { class: 'small muted' }, 'Big 5, Assistance und Core der Woche kommen samt Intervall und Intensität beim Öffnen der App von selbst.'),
       h('div', { class: 'row' }, now, button('Verbindung trennen', () => { S.local.remove(mike5Key()); refresh(); toast('Getrennt. Der zuletzt geladene Plan bleibt.'); }, 'btn-link')));
   }
   const mail = h('input', { type: 'email', required: true, autocomplete: 'section-mike5 username', autocapitalize: 'none', spellcheck: 'false' });
   const pw = h('input', { type: 'password', required: true, autocomplete: 'section-mike5 current-password' });
   const go = h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Mit mike5 verbinden');
   return h('section', { class: 'panel stack' }, h('h2', {}, 'mike5'),
-    h('p', { class: 'muted' }, 'Holt Übungen, Intervall und Intensität der laufenden Woche aus deinem mike5-Konto.'),
+    h('p', { class: 'muted' }, 'Holt Big 5, Assistance und Core der laufenden Woche samt Intervall und Intensität aus deinem mike5-Konto.'),
     h('form', { class: 'stack', onsubmit: (e) => {
       e.preventDefault();
       busy(go, async () => {
@@ -471,15 +501,17 @@ const extraText = (i) => (i.name ? `${i.name}: ${i.work}/${i.rest} s` : seconds(
 
 function extraPanel(block) {
   const current = extraOf(block);
+  const own = current?.id !== 'mike5';
+  const live = mike5Times(block.exerciseId);
   const choose = (id) => { app.settings.extraFor[block.exerciseId] = id; saveSettings(); refresh(); };
   return h('div', { class: 'stack', style: 'gap:.5rem' },
     h('div', { class: 'row', style: 'align-items:end;flex-wrap:nowrap' },
-      h('div', { style: 'flex:1;min-width:0' }, select('Intervall der Zusatzübung', current?.id ?? 'none', [...app.settings.extras.map((i) => [i.id, extraText(i)]), ['none', 'Ohne Zeiten']], choose)),
+      h('div', { style: 'flex:1;min-width:0' }, select('Intervall der Zusatzübung', current?.id ?? 'none', [...[live, ...app.settings.extras].filter(Boolean).map((i) => [i.id, extraText(i)]), ['none', 'Ohne Zeiten']], choose)),
       current && h('button', { type: 'button', class: 'btn row', 'aria-label': `Timer für ${block.name}`, onclick: () => {
         openTimer({ sets: block.levels.length, work: current.work, rest: current.rest }, block.name, app.settings.loud !== false);
       } }, icon('timer'), 'Timer')),
     h('div', { class: 'row small' },
-      current && button('Intervall anpassen', () => editExtra(current), 'btn-link inline'),
+      current && own && button('Intervall anpassen', () => editExtra(current), 'btn-link inline'),
       button('Neues Intervall', () => editExtra(null, choose), 'btn-link inline')));
 }
 
@@ -512,7 +544,7 @@ function editExtra(old, created = () => {}) {
 const extraList = () => h('div', { class: 'stack' },
   app.settings.extras.length > 0 && h('div', { class: 'big5' }, app.settings.extras.map((i) => h('button', { type: 'button', 'aria-label': `${extraText(i)} bearbeiten`, onclick: () => editExtra(i) },
     h('b', {}, i.name || `${i.work}-${i.rest}`), h('span', { class: 'small muted num' }, seconds(i))))),
-  h('p', { class: 'small muted' }, 'Beim Training wählst du je Zusatzübung eines davon. Ohne Auswahl gilt das erste.'),
+  h('p', { class: 'small muted' }, 'Beim Training wählst du je Zusatzübung eines davon. Ohne Auswahl gilt das erste, bei Übungen aus mike5 die Vorgabe von dort.'),
   button('Intervall für Zusatzübungen anlegen', () => editExtra()));
 
 const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
@@ -691,7 +723,7 @@ function renderTrain() {
         h('div', { class: 'savebar' },
           button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise((ex) => addBlock(ex), null, app.blocks.length ? mike5Tips() : []), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
           app.blocks.length > 0 && save)),
-      h('div', { class: 'stack' }, reviewPanel(), catchUpPanel(), planPanel(), weekPanel())),
+      h('div', { class: 'stack' }, reviewPanel(), catchUpPanel(), planPanel(), extrasPanel(), weekPanel())),
   ];
 }
 const enrich = (l) => ({ ...l, group: app.catalog.get(l.exerciseId)?.group ?? null, key: `#${l.exerciseId}` });

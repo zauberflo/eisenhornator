@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { editPlan, cleanPlan, reviewBlock, catchUp, parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
+import { extrasFor, editPlan, cleanPlan, reviewBlock, catchUp, parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -212,13 +212,22 @@ const mike5 = (o = {}) => JSON.stringify([
   { workoutType: 'mike5', isCurrentMike5: true, slug: o.slug ?? 'mike5-6-30-50-w1-3', workoutComponents: {
     big5: { exercises: (o.ex ?? [60, 26, 37, 100, 14]).map((n) => [{ exerciseNumber: n, contentHTML: '<b>x</b>' }]),
       interval: { workTime: o.work ?? 30, restTime: o.rest ?? 50, sets: (o.intensity ?? [70, 80, 90, 100, 100, 100]).map((intensity) => ({ intensity })) } },
-    assistance: { exercises: [[{ exerciseNumber: 79 }, { exerciseNumber: 90 }], [], [], [], []] } } }]);
+    assistance: { exercises: [[{ exerciseNumber: 79 }, { exerciseNumber: 90 }], [], [], [], []], interval: o.assist ?? { workTime: 40, restTime: 90, sets: [{ intensity: 80 }, { intensity: 90 }, { intensity: 100 }] } },
+    core: { exercises: [[{ exerciseNumber: 13 }], [], [], [], [{ exerciseNumber: 80 }]], interval: { sets: [] } } } }]);
 test('mike5: Plan lesen, unbekannter Aufbau ergibt null', () => {
   const p = parsePlan(mike5());
   assert.deepEqual([p.ex, p.sets, p.work, p.rest, p.phase], [['60', '26', '37', '100', '14'], 6, 30, 50, 1]);
-  assert.deepEqual([p.intensity, p.extra[0], p.core[0]], [[70, 80, 90, 100, 100, 100], ['79', '90'], []]);
+  assert.deepEqual([p.intensity, p.extra[0], p.core[0]], [[70, 80, 90, 100, 100, 100], ['79', '90'], ['13']]);
+  assert.deepEqual(p.assist, { sets: 3, work: 40, rest: 90, intensity: [80, 90, 100] });
+  assert.equal(parsePlan(mike5({ assist: {} })).assist, null);
   assert.equal(parsePlan(mike5({ slug: 'mike5-6-30-40-w4-5' })).phase, 4);
   for (const x of [undefined, '', '{}', '[]', '{"a":{"workoutType":"mike5"}}', mike5({ work: 'x' }), mike5({ intensity: [] }), mike5({ ex: [60, 26] })]) assert.equal(parsePlan(x), null);
+});
+test('mike5: Assistance und Core des Tages, am Wochenende wie Freitag', () => {
+  const p = parsePlan(mike5());
+  assert.deepEqual(extrasFor(p, '2026-12-28'), { assist: ['79', '90'], core: ['13'], times: p.assist });
+  for (const d of ['2027-01-01', '2027-01-02', '2027-01-03']) assert.deepEqual(extrasFor(p, d).core, ['80'], d);
+  assert.deepEqual(extrasFor(null, '2026-12-28'), { assist: [], core: [], times: null });
 });
 test('mike5: abgeglichene Woche gilt genau, Änderungen bleiben für den Block', () => {
   const p = parsePlan(mike5({ ex: [25, 27, 37, 100, 14], intensity: [80, 90, 100, 100], work: 50, rest: 80 }));

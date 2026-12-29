@@ -89,24 +89,35 @@ export function planFor(iso) {
 }
 
 // ---------- Wochenplan aus mike5 ----------
+// Zusatzübungen, die mike5 für den Tag vorsieht. Am Wochenende gilt wie dort der Freitag.
+export function extrasFor(plan, iso) {
+  const day = Math.min(4, (fromIso(iso).getDay() + 6) % 7);
+  return { assist: plan?.extra?.[day] ?? [], core: plan?.core?.[day] ?? [], times: plan?.assist ?? null };
+}
 const int = (n, min, max) => (Number.isInteger(n) && n >= min && n <= max ? n : null);
 
 // Liest aus der Antwort von mike5 nur, was die App braucht: Übungsnummern je Tag, Intervall und
-// Intensität je Satz. phase ist die erste Woche, für die der Plan gilt (1 oder 4). Passt der Aufbau nicht, null.
+// Intensität je Satz. extra und core sind die Übungen aus Assistance und Core je Tag, assist das
+// Intervall der Assistance. Core hat in mike5 keines: jede Übung einmal, bis nichts mehr geht. phase ist die erste Woche, für die der Plan gilt (1 oder 4). Passt der Aufbau nicht, null.
+function parseInterval(interval) {
+  const work = int(Number(interval?.workTime), 5, 600), rest = int(Number(interval?.restTime), 0, 600);
+  const sets = interval?.sets;
+  if (!work || rest == null || !Array.isArray(sets) || !int(sets.length, 1, 12)) return null;
+  const intensity = sets.map((s) => int(Number(s?.intensity), 1, 100));
+  return { sets: sets.length, work, rest, intensity: intensity.every(Boolean) ? intensity : null };
+}
 export function parsePlan(text) {
   try {
     const list = Object.values(JSON.parse(text));
     const workout = list.find((w) => w.workoutType === 'mike5' && w.isCurrentMike5) ?? list.find((w) => w.workoutType === 'mike5');
     const { big5, assistance, core } = workout.workoutComponents;
     const days = (part) => PLAN_GROUPS.map((_, i) => (part?.exercises?.[i] ?? []).map((e) => int(Number(e.exerciseNumber), 1, 999)).filter(Boolean).map(String));
-    const { workTime, restTime, sets } = big5.interval;
+    const main = parseInterval(big5.interval);
     const ex = days(big5).map((d) => d[0] ?? null);
-    const work = int(Number(workTime), 5, 600), rest = int(Number(restTime), 0, 600);
-    if (!work || rest == null || !int(sets.length, 1, 12) || ex.some((id) => !id)) return null;
-    const intensity = sets.map((s) => int(Number(s.intensity), 1, 100));
+    if (!main || ex.some((id) => !id)) return null;
     return {
-      ex, sets: sets.length, work, rest, intensity: intensity.every(Boolean) ? intensity : null,
-      phase: Number(String(workout.slug ?? workout.title).match(/w(\d)/i)?.[1]) || null, extra: days(assistance), core: days(core),
+      ex, ...main,
+      phase: Number(String(workout.slug ?? workout.title).match(/w(\d)/i)?.[1]) || null, extra: days(assistance), core: days(core), assist: parseInterval(assistance?.interval),
     };
   } catch { return null; }
 }
