@@ -87,3 +87,50 @@ export function planFor(iso) {
   const blockWeek = planWeek - index * 5;
   return { ...BLOCKS[index], block: index + 1, week: isoWeek(iso).week, blockWeek, next, nextSets: BLOCKS[(index + 1) % BLOCKS.length].sets };
 }
+
+// ---------- Wochenplan aus mike5 ----------
+const int = (n, min, max) => (Number.isInteger(n) && n >= min && n <= max ? n : null);
+
+// Liest aus der Antwort von mike5 nur, was die App braucht: Übungsnummern je Tag, Intervall und
+// Intensität je Satz. phase ist die erste Woche, für die der Plan gilt (1 oder 4). Passt der Aufbau nicht, null.
+export function parsePlan(text) {
+  try {
+    const list = Object.values(JSON.parse(text));
+    const workout = list.find((w) => w.workoutType === 'mike5' && w.isCurrentMike5) ?? list.find((w) => w.workoutType === 'mike5');
+    const { big5, assistance, core } = workout.workoutComponents;
+    const days = (part) => PLAN_GROUPS.map((_, i) => (part?.exercises?.[i] ?? []).map((e) => int(Number(e.exerciseNumber), 1, 999)).filter(Boolean).map(String));
+    const { workTime, restTime, sets } = big5.interval;
+    const ex = days(big5).map((d) => d[0] ?? null);
+    const work = int(Number(workTime), 5, 600), rest = int(Number(restTime), 0, 600);
+    if (!work || rest == null || !int(sets.length, 1, 12) || ex.some((id) => !id)) return null;
+    const intensity = sets.map((s) => int(Number(s.intensity), 1, 100));
+    return {
+      ex, sets: sets.length, work, rest, intensity: intensity.every(Boolean) ? intensity : null,
+      phase: Number(String(workout.slug ?? workout.title).match(/w(\d)/i)?.[1]) || null, extra: days(assistance), core: days(core),
+    };
+  } catch { return null; }
+}
+
+// Jahresplan mit dem, was mike5 zuletzt gezeigt hat. synced: { weeks: { Montag: Plan }, blocks: { Block: Plan } }.
+// Für abgeglichene Wochen gilt mike5 genau. Für andere Wochen desselben Blocks gelten dessen
+// Übungen und Satzzahl, so übernimmt der Jahresplan Änderungen auch für das nächste Jahr.
+export function mergePlan(iso, synced) {
+  const plan = planFor(iso);
+  const weeks = synced?.weeks ?? {}, blocks = synced?.blocks ?? {};
+  const live = weeks[weekStart(iso)] ?? null;
+  const from = live ?? blocks[plan.block];
+  const following = blocks[(plan.block % BLOCKS.length) + 1];
+  return { ...plan, ...(from && { ex: from.ex, sets: from.sets }), nextSets: following?.sets ?? plan.nextSets, live };
+}
+export function addSynced(synced, plan, iso) {
+  const weeks = Object.entries({ ...synced?.weeks, [weekStart(iso)]: plan }).sort().slice(-60);
+  return { weeks: Object.fromEntries(weeks), blocks: { ...synced?.blocks, [planFor(iso).block]: { ex: plan.ex, sets: plan.sets } } };
+}
+
+// Zeiten einer abgeglichenen Woche. Die jeweils andere Pause kommt aus den eigenen oder bekannten Zeiten.
+export function liveProfile(live, known) {
+  const fits = known?.work === live.work;
+  const late = live.phase >= LATE_FROM;
+  const rest = late ? (fits ? Math.max(known.rest, live.rest) : live.rest) : live.rest;
+  return { work: live.work, rest, late: late ? live.rest : fits ? Math.min(known.late, live.rest) : live.rest, lateFrom: known?.lateFrom ?? LATE_FROM };
+}

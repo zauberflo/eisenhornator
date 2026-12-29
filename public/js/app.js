@@ -3,7 +3,8 @@ import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
-import { planFor, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
+import * as M from './mike5.js';
+import { planFor, mergePlan, addSynced, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -27,12 +28,14 @@ const step = () => (app.settings.half ? 0.5 : 1);
 // Durchlauf des Intervalls, week für die Woche darin.
 function currentInterval(date = app.date) {
   const own = app.settings.intervals.find((i) => i.id === app.settings.active);
-  const plan = planFor(date);
+  const plan = mergePlan(date, app.settings.mike5);
+  const known = profileFor(plan.sets, app.settings.times[plan.sets]);
   const run = own
     ? { own, sets: own.sets, profile: profileFor(own.sets, own), week: intervalWeek(own.start, date), key: `${own.id}|${own.start}` }
-    : { sets: plan.sets, profile: profileFor(plan.sets, app.settings.times[plan.sets]), week: plan.blockWeek, key: plan.next };
+    : { sets: plan.sets, profile: plan.live ? liveProfile(plan.live, known) : known, week: plan.blockWeek, key: plan.next, live: plan.live };
   // Verkürzt wird von selbst, von Hand umschaltbar. Gemerkt wird nur die Abweichung.
-  const late = run.profile != null && run.week >= run.profile.lateFrom;
+  // In abgeglichenen Wochen sagt mike5, ob die Pause schon verkürzt ist.
+  const late = run.profile != null && (run.live?.phase ? run.live.phase >= LATE_FROM : run.week >= run.profile.lateFrom);
   const pick = app.settings.restPick;
   const short = pick?.key === run.key ? pick.short : late;
   return { ...run, late, short, times: timesFor(run.profile, short) };
@@ -125,7 +128,7 @@ const guideLink = (ex, text) => pageUrl(ex) && h('a', {
 }, icon('play'), text);
 
 // ---------- Übungsauswahl ----------
-function pickExercise(onPick, startGroup = null) {
+function pickExercise(onPick, startGroup = null, tips = []) {
   let group = startGroup;
   const search = h('input', { type: 'search', placeholder: 'Nummer oder Name', 'aria-label': 'Übung suchen', oninput: () => draw() });
   const list = h('div', { class: 'picker-list' });
@@ -143,7 +146,9 @@ function pickExercise(onPick, startGroup = null) {
     }, g.name)));
     const hits = app.catalog.search(search.value, group);
     const recent = search.value.trim() ? [] : [...latest.keys()].map(app.catalog.get).filter((e) => !group || e.group === group).slice(0, 6);
+    const advised = search.value.trim() ? [] : tips.map(app.catalog.get).filter((e) => e && (!group || e.group === group));
     list.replaceChildren(...(hits.length ? [
+      advised.length && h('h3', {}, 'Von mike5 für diesen Tag'), ...advised.map(item),
       recent.length && h('h3', {}, 'Zuletzt trainiert'), ...recent.map(item),
       recent.length && h('h3', {}, 'Alle Übungen'), ...hits.map(item),
     ].filter(Boolean) : [h('p', { class: 'empty' }, 'Keine Übung gefunden.')]));
@@ -166,7 +171,7 @@ function newBlock(ex, isExtra) {
 }
 
 // Ein einzelner Wert bei einer Grundübung steht für alle Sätze: So sind ältere Einträge abgekürzt
-const setsOf = (l) => (l.levels.length === 1 && !l.isExtra && l.date ? planFor(l.date).sets : l.levels.length);
+const setsOf = (l) => (l.levels.length === 1 && !l.isExtra && l.date ? mergePlan(l.date, app.settings.mike5).sets : l.levels.length);
 const listLevels = (levels, piston) => `${levels.map(level).join(' / ')}${piston ? ` mit P${piston}` : ''}`;
 
 // Hinweis über den Sätzen: letztes Training, Vorjahr und ein Vorschlag mit Begründung
@@ -242,7 +247,9 @@ function blockEditor(block, { onChange, onRemove, history }) {
       cells = block.levels.map((_, i) => {
         const lv = h('strong', { class: 'num' });
         const kg = h('span', { class: 'kg num' });
-        return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}`), lv, kg,
+        const live = !block.isExtra && history && currentInterval().live;
+        const goal = live?.intensity?.length === block.levels.length && live.intensity[i];
+        return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}${goal ? `, ${goal} %` : ''}`), lv, kg,
           h('div', {}, button('−', () => change(i, -1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe runter` }),
             button('+', () => change(i, 1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe rauf` }))) };
       });
@@ -286,6 +293,78 @@ function blockEditor(block, { onChange, onRemove, history }) {
     extra, sets,
     h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; drawExtra(); onChange(); } }), 'Zusatzübung'),
       h('input', { type: 'text', 'aria-label': 'Notiz', placeholder: 'Notiz', maxlength: 500, value: block.notes, style: 'flex:1 1 200px;width:auto', oninput: (e) => { block.notes = e.target.value; onChange(); } })));
+}
+
+// ---------- Abgleich mit mike5 ----------
+const mike5Key = () => `eh_mike5_${me()}`;
+const mike5Token = () => S.local.get(mike5Key(), null);
+const SYNC_AFTER = 6 * 36e5;
+
+// Zusatzübungen, die mike5 für den Wochentag vorsieht, Wochenende wie dort wie Freitag
+function mike5Tips() {
+  const { live } = mergePlan(app.date, app.settings.mike5);
+  const day = Math.min(4, (L.fromIso(app.date).getDay() + 6) % 7);
+  return live ? [...new Set([...live.extra[day], ...live.core[day]])] : [];
+}
+
+let syncing = null;
+function syncMike5(token = mike5Token()) {
+  const name = me();
+  syncing ??= (async () => {
+    try {
+      const today = L.isoDate();
+      const { plan, token: next } = await M.fetchPlan(token);
+      if (S.session.user !== name) return;
+      const before = mergePlan(today, app.settings.mike5);
+      S.local.set(mike5Key(), next);
+      app.settings.mike5 = { ...addSynced(app.settings.mike5, plan, today), at: Date.now() };
+      saveSettings();
+      const moved = before.sets !== plan.sets || before.ex.join() !== plan.ex.join();
+      if (app.view === 'train' || app.view === 'more') refresh();
+      return moved;
+    } catch (e) {
+      if (e.relogin) S.local.remove(mike5Key());
+      throw e;
+    } finally { syncing = null; }
+  })();
+  return syncing;
+}
+// Beim Öffnen von selbst, höchstens alle sechs Stunden oder in einer neuen Woche
+function autoSync() {
+  const { at = 0, weeks } = app.settings.mike5 ?? {};
+  if (!mike5Token() || !navigator.onLine || (Date.now() - at < SYNC_AFTER && weeks?.[L.weekStart(L.isoDate())])) return;
+  syncMike5().then((moved) => { if (moved) toast('mike5 hat den Plan geändert. Die Woche ist angepasst.'); })
+    .catch((e) => { if (e.relogin) { toast(e.message, { error: true }); refresh(); } else console.warn(e.message); });
+}
+
+function mike5Panel() {
+  const { at } = app.settings.mike5 ?? {};
+  if (mike5Token()) {
+    const now = button('Jetzt abgleichen', () => busy(now, async () => {
+      try { await syncMike5(); toast('Mit mike5 abgeglichen.'); } catch (e) { if (e.relogin) refresh(); throw e; }
+    }), 'btn');
+    return h('section', { class: 'panel stack' }, h('h2', {}, 'mike5'),
+      h('p', {}, at ? `Verbunden. Zuletzt abgeglichen am ${new Date(at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.` : 'Verbunden.'),
+      h('p', { class: 'small muted' }, 'Übungen, Intervall und Intensität der Woche kommen beim Öffnen der App von selbst.'),
+      h('div', { class: 'row' }, now, button('Verbindung trennen', () => { S.local.remove(mike5Key()); refresh(); toast('Getrennt. Der zuletzt geladene Plan bleibt.'); }, 'btn-link')));
+  }
+  const mail = h('input', { type: 'email', required: true, autocomplete: 'section-mike5 username', autocapitalize: 'none', spellcheck: 'false' });
+  const pw = h('input', { type: 'password', required: true, autocomplete: 'section-mike5 current-password' });
+  const go = h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Mit mike5 verbinden');
+  return h('section', { class: 'panel stack' }, h('h2', {}, 'mike5'),
+    h('p', { class: 'muted' }, 'Holt Übungen, Intervall und Intensität der laufenden Woche aus deinem mike5-Konto.'),
+    h('form', { class: 'stack', onsubmit: (e) => {
+      e.preventDefault();
+      busy(go, async () => {
+        const secret = pw.value;
+        pw.value = '';
+        const token = await M.connect(mail.value, secret);
+        S.local.set(mike5Key(), token);
+        await syncMike5(token);
+        refresh(); toast('Verbunden und abgeglichen.');
+      });
+    } }, h('label', { class: 'field' }, h('span', {}, 'E-Mail bei Eisenhorn'), mail), h('label', { class: 'field' }, h('span', {}, 'Passwort bei Eisenhorn'), pw), go),
+    h('p', { class: 'small muted' }, 'Dein Passwort geht direkt an eisenhorn.com und wird nicht gespeichert. Nur auf diesem Gerät bleibt eine Sitzung, die du jederzeit trennen kannst. Der Zugang ist von Eisenhorn nicht offiziell vorgesehen und kann ausfallen.'));
 }
 
 // ---------- Training ----------
@@ -379,7 +458,7 @@ function intensity(sets) {
 }
 
 function planPanel() {
-  const plan = planFor(app.date);
+  const plan = mergePlan(app.date, app.settings.mike5);
   const interval = currentInterval();
   const { sets, times, own } = interval;
   const nextTimes = profileFor(plan.nextSets, app.settings.times[plan.nextSets]);
@@ -397,6 +476,7 @@ function planPanel() {
       button(times ? 'Anpassen' : 'Zeiten eintragen', () => adjust(interval), 'btn-link inline'),
       button('Wechseln', chooseInterval, 'btn-link inline')),
     restSwitch(interval),
+    !own && plan.live?.intensity && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, 'Intensität je Satz: ', h('b', { class: 'num' }, `${plan.live.intensity.join(' / ')} %`)),
     TIMES[sets] && h('p', { class: 'small muted', style: 'margin:0 0 .6rem' }, intensity(sets)),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
     h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise(addBlock, r.g)) },
@@ -404,6 +484,7 @@ function planPanel() {
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
       h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
     h('p', { class: 'small muted', style: 'margin-top:.6rem' }, own ? `Ab ${shortDate(plan.next)} neuer Block mit anderen Übungen. Dein Intervall bleibt.` : `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen${nextTimes ? `: ${bothRests(nextTimes)}` : ''}.`),
+    h('p', { class: 'small muted', style: 'margin-top:.3rem' }, plan.live ? 'Diese Woche mit mike5 abgeglichen.' : !mike5Token() && button('Mit mike5 abgleichen', () => show('more'), 'btn-link inline')),
     h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
 }
 
@@ -530,7 +611,7 @@ function renderTrain() {
           history: () => mine().filter((l) => l.exerciseId === b.exerciseId && l.date <= app.date),
         })),
         h('div', { class: 'savebar' },
-          button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise(addBlock), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
+          button(app.blocks.length ? 'Zusatzübung hinzufügen' : 'Übung wählen', () => pickExercise(addBlock, null, app.blocks.length ? mike5Tips() : []), `btn btn-big btn-block ${app.blocks.length ? '' : 'btn-primary'}`),
           app.blocks.length > 0 && save)),
       h('div', { class: 'stack' }, planPanel(), weekPanel())),
   ];
@@ -947,6 +1028,7 @@ function renderMore() {
     options.map(([v, t]) => button(t, () => { set(v); saveSettings(); refresh(); }, '', { 'aria-pressed': String(v === value) }))));
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: (e) => importCsv(e.target) });
   return h('div', { class: 'grid2' },
+    mike5Panel(),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Dein Eisenhorn und dein Ziel'),
       seg('Stufen an deinem Gerät', s.half, [[false, 'Nur ganze'], [true, 'Auch halbe']], (v) => { s.half = v; }),
       h('p', { class: 'small muted' }, 'Neuere Geräte rasten auch zwischen den Stufen ein, zum Beispiel bei S7,5.'),
@@ -980,7 +1062,7 @@ function renderMore() {
       h('div', {}, h('dt', {}, 'Die Big 5'), h('dd', {}, 'Eine Grundübung pro Tag, dazu bei Bedarf Zusatzübungen. Satzzahl und Übungen wechseln alle fünf Kalenderwochen. Die App leitet den Plan aus Trainingstagebüchern der letzten Jahre ab. Weicht mike5 davon ab, gilt mike5.'))),
     h('p', { class: 'small muted' }, 'Trainingskonzept und Übungen: ', h('a', { href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'mike5 von Eisenhorn'), '. Der Eisenhornator ist ein privates Projekt und gehört nicht zu Eisenhorn.')),
     h('section', { class: 'panel stack' }, h('h2', {}, 'Konto'), h('p', { class: 'muted' }, `Angemeldet als ${me()}${app.account.isMaster ? ' (Master)' : ''}`),
-      h('div', { class: 'row' }, button('Abmelden', () => { S.session.end(); location.reload(); }), h('a', { class: 'btn', href: 'https://paypal.me/zauberflo', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Projekt unterstützen')),
+      h('div', { class: 'row' }, button('Abmelden', () => { if (app.account) S.local.remove(mike5Key()); S.session.end(); location.reload(); }), h('a', { class: 'btn', href: 'https://paypal.me/zauberflo', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Projekt unterstützen')),
       h('p', { class: 'small muted' }, '© 2026 ', h('a', { href: 'mailto:zauberflo@gmail.com' }, 'Florian Gabriel'))));
 }
 
@@ -1024,10 +1106,11 @@ async function start() {
     app.settings.half ??= L.usesHalfSteps(mine());
     document.getElementById('toasts').replaceChildren();
     renderShell();
+    autoSync();
     syncTeam().catch(() => {}).then(openPendingInvite); // offline gilt die zuletzt bekannte Liste
   } catch (e) {
     root.replaceChildren(h('div', { class: 'empty', style: 'padding-top:30vh' }, explain(e), button('Erneut versuchen', () => location.reload(), 'btn btn-primary'),
-      button('Abmelden', () => { S.session.end(); location.reload(); }, 'btn-link')));
+      button('Abmelden', () => { if (app.account) S.local.remove(mike5Key()); S.session.end(); location.reload(); }, 'btn-link')));
   }
 }
 
@@ -1049,7 +1132,9 @@ start();
 let openedOn = L.isoDate();
 document.addEventListener('visibilitychange', () => {
   const now = L.isoDate();
-  if (document.visibilityState !== 'visible' || now === openedOn) return;
+  if (document.visibilityState !== 'visible') return;
+  if (main) autoSync();
+  if (now === openedOn) return;
   if (app.date === openedOn) app.date = now;
   openedOn = now;
   if (main && app.view === 'train') refresh();
