@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { planFor, isoWeek, BLOCKS, PLAN_GROUPS, profileFor, timesFor, ownInterval, intervalName, intervalWeek } from '../public/js/plan.js';
+import { planFor, isoWeek, BLOCKS, PLAN_GROUPS, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -132,6 +132,16 @@ test('Eigene Intervalle: Name, Pausenreduzierung, Wochen ab Start', () => {
   assert.equal(ownInterval({ sets: 6, work: 30, rest: 50, late: '' }).late, 50);
   assert.equal(profileFor(6, ownInterval({ sets: 6, work: 30, rest: 50, late: '' })).late, 50);
   assert.deepEqual(['2027-03-15', '2027-03-21', '2027-03-29', '2027-04-05'].map((d) => intervalWeek('2027-03-15', d)), [1, 1, 3, 4]);
+});
+test('Zusatzübungen: Intervall je Übung, sonst das erste, auf Wunsch keines', () => {
+  const list = [extraInterval(EXTRA), extraInterval({ name: ' Arme ', work: '30', rest: '45' })];
+  assert.deepEqual([list[0].work, list[0].rest], [40, 90]);
+  assert.deepEqual([list[1].name, list[1].work, list[1].rest], ['Arme', 30, 45]);
+  assert.equal(pickExtra(list, list[1].id), list[1]);
+  assert.equal(pickExtra(list, undefined), list[0]);
+  assert.equal(pickExtra(list, 'geloescht'), list[0]);
+  assert.equal(pickExtra(list, 'none'), null);
+  assert.equal(pickExtra([], undefined), null);
 });
 test('Jahresplan: jede Übung gehört zum richtigen Bereich', () => {
   for (const b of BLOCKS) b.ex.forEach((id, i) => { if (id) assert.equal(cat.get(id)?.group, PLAN_GROUPS[i], id); });

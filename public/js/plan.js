@@ -43,14 +43,22 @@ export function profileFor(sets, own) {
 // Zeiten, die gerade gelten: in der Form, die Timer und Einträge brauchen
 export const timesFor = (profile, short) => profile && { work: profile.work, rest: short ? profile.late : profile.rest };
 
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
 // Selbst angelegtes Intervall aus Formularwerten. Ohne verkürzte Pause ist late gleich rest.
 export function ownInterval({ id, name, sets, work, rest, late, lateFrom, start }) {
   return {
-    id: id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+    id: id ?? newId(),
     name: String(name ?? '').trim(), sets: Number(sets), work: Number(work), rest: Number(rest),
     late: late === '' || late == null ? Number(rest) : Number(late), lateFrom: Number(lateFrom || LATE_FROM), start: start ?? null,
   };
 }
+// Intervall für Zusatzübungen. Die Satzzahl kommt aus der Übung, einen Blockwechsel gibt es nicht.
+export const EXTRA = { work: 40, rest: 90 };
+export const extraInterval = ({ id, name, work, rest }) => ({ id: id ?? newId(), name: String(name ?? '').trim(), work: Number(work), rest: Number(rest) });
+// Gewähltes Intervall einer Zusatzübung: none heißt ohne Zeiten, sonst gilt das erste der Liste
+export const pickExtra = (extras, id) => (id === 'none' ? null : extras.find((i) => i.id === id) ?? extras[0] ?? null);
+
 export const intervalName = (i) => i.name || `${i.sets}-${i.work}-${i.rest}`;
 // Woche seit dem Start, beginnend mit 1
 export const intervalWeek = (start, iso) => (start ? Math.round((fromIso(weekStart(iso)) - fromIso(weekStart(start))) / 6048e5) + 1 : 1);
