@@ -48,7 +48,7 @@ In der Firebase-Konsole unter Firestore, `users`, dein Nutzername: Feld `role` a
 
 ## Abgleich mit mike5
 
-Unter „Mehr“ kann sich jede Person mit dem eigenen mike5-Konto verbinden. Das Passwort geht direkt vom Gerät an eisenhorn.com und wird nicht gespeichert, auf dem Gerät bleibt nur ein Sitzungs-Token. Gelesen wird der laufende Wochenplan mit Big 5, Assistance und Core, geschrieben wird nichts. Assistance bringt ein eigenes Intervall mit, Core hat in mike5 keines (jede Übung einmal, bis nichts mehr geht). Ein selbst gewähltes Intervall einer Zusatzübung geht vor. Der Zugang ist nicht offiziell dokumentiert. Fällt er aus, gilt der Jahresplan aus `plan.js` mit dem zuletzt geladenen Stand.
+Unter „Mehr“ kann sich jede Person mit dem eigenen mike5-Konto verbinden. Das Passwort geht direkt vom Gerät an eisenhorn.com und wird nicht gespeichert, auf dem Gerät bleibt nur ein Sitzungs-Token. Gelesen wird der laufende Wochenplan mit Big 5, Assistance und Core, geschrieben wird nichts. Assistance bringt ein eigenes Intervall mit, Core hat in mike5 keines (jede Übung einmal, bis nichts mehr geht). Ein selbst gewähltes Intervall einer Zusatzübung geht vor. Welche Assistance- und Core-Übungen die App zeigt, richtet sich nach der gewählten Grundübung, nicht nach dem Wochentag. Der Zugang ist nicht offiziell dokumentiert. Fällt er aus, gilt der Jahresplan aus `plan.js` mit dem zuletzt geladenen Stand.
 
 ## Bekannte Grenze
 

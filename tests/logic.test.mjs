@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../public/js/logic.js';
-import { extrasFor, editPlan, cleanPlan, reviewBlock, catchUp, parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
+import { extrasFor, slotOf, editPlan, cleanPlan, reviewBlock, catchUp, parsePlan, mergePlan, addSynced, liveProfile, planFor, isoWeek, BLOCKS, PLAN_GROUPS, TIMES, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from '../public/js/plan.js';
 import { EXERCISES, GROUPS } from '../public/js/catalog.js';
 
 const cat = L.createCatalog();
@@ -223,11 +223,14 @@ test('mike5: Plan lesen, unbekannter Aufbau ergibt null', () => {
   assert.equal(parsePlan(mike5({ slug: 'mike5-6-30-40-w4-5' })).phase, 4);
   for (const x of [undefined, '', '{}', '[]', '{"a":{"workoutType":"mike5"}}', mike5({ work: 'x' }), mike5({ intensity: [] }), mike5({ ex: [60, 26] })]) assert.equal(parsePlan(x), null);
 });
-test('mike5: Assistance und Core des Tages, am Wochenende wie Freitag', () => {
+test('mike5: Assistance und Core richten sich nach der Grundübung', () => {
   const p = parsePlan(mike5());
-  assert.deepEqual(extrasFor(p, '2026-12-28'), { assist: ['79', '90'], core: ['13'], times: p.assist });
-  for (const d of ['2027-01-01', '2027-01-02', '2027-01-03']) assert.deepEqual(extrasFor(p, d).core, ['80'], d);
-  assert.deepEqual(extrasFor(null, '2026-12-28'), { assist: [], core: [], times: null });
+  assert.deepEqual(extrasFor(p, 0), { assist: ['79', '90'], core: ['13'], times: p.assist });
+  assert.deepEqual(extrasFor(p, 4).core, ['80']);
+  assert.deepEqual(extrasFor(null, 0), { assist: [], core: [], times: null });
+  const at = (id, ...lists) => slotOf({ exerciseId: id, group: cat.get(id).group }, ...lists);
+  assert.deepEqual(['60', '26', '37', '100', '14'].map((id) => at(id, p.ex)), [0, 1, 2, 3, 4]);
+  assert.deepEqual([at('25', p.ex), at('27', p.ex), at('79', p.ex), at('79', p.ex, ['79'])], [0, 1, null, 0]);
 });
 test('mike5: abgeglichene Woche gilt genau, Änderungen bleiben für den Block', () => {
   const p = parsePlan(mike5({ ex: [25, 27, 37, 100, 14], intensity: [80, 90, 100, 100], work: 50, rest: 80 }));
