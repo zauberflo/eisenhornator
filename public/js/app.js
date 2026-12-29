@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
 import * as M from './mike5.js';
-import { planFor, extrasFor, mergePlan, addSynced, blockPlan, withOwn, editPlan, cleanPlan, slotLogs, reviewBlock, catchUp, BLOCKS, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
+import { planFor, extrasFor, slotOf, mergePlan, addSynced, blockPlan, withOwn, editPlan, cleanPlan, slotLogs, reviewBlock, catchUp, BLOCKS, liveProfile, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -55,10 +55,43 @@ function timesOf(l) {
   const profile = profileFor(sets, app.settings.times[sets]);
   return timesFor(profile, plan?.sets === sets && plan.blockWeek >= profile?.lateFrom);
 }
-// Zusatzübungen aus mike5 für den Trainingstag
-const mike5Extras = () => extrasFor(planAt(app.date).tips, app.date);
-const mike5Times = (id) => { const m = mike5Extras(); return m.times && m.assist.includes(id) ? { ...m.times, id: 'mike5', name: 'mike5' } : null; };
-const isCore = (id) => { const m = mike5Extras(); return m.core.includes(id) && !m.assist.includes(id); };
+// Die Big 5 der Woche mit Stand. next ist die, die als Nächstes dran ist.
+function planRows(plan = planAt(app.date)) {
+  const monday = L.weekStart(app.date);
+  const logs = mine().filter((l) => l.date && L.weekStart(l.date) === monday);
+  const rows = PLAN_GROUPS.map((g, i) => {
+    const ex = plan.ex[i] && app.catalog.get(plan.ex[i]);
+    return { g, ex, day: L.addDays(monday, i), done: slotLogs(logs, i, plan.ex[i]).length > 0 };
+  });
+  return { rows, next: rows.find((r) => r.day === app.date && !r.done) ?? rows.find((r) => !r.done) };
+}
+// Grundübung, zu der die Zusatzübungen passen sollen: die zuletzt gewählte, sonst die an diesem Tag
+// gespeicherte, sonst die nächste laut Plan
+function mainSlot() {
+  const plan = planAt(app.date);
+  const chosen = app.blocks.filter((b) => !b.isExtra).map((b) => ({ ...b, group: app.catalog.get(b.exerciseId)?.group })).reverse();
+  for (const b of [...chosen, ...mine().filter((l) => l.date === app.date && !l.isExtra)]) {
+    const slot = slotOf(b, plan.ex, plan.tips?.ex);
+    if (slot != null) return { slot, name: b.name };
+  }
+  const { rows, next } = planRows(plan);
+  const slot = next ? rows.indexOf(next) : Math.min(4, (L.fromIso(app.date).getDay() + 6) % 7);
+  return { slot, name: rows[slot].ex?.name ?? GROUPS[PLAN_GROUPS[slot]].name };
+}
+const mike5Extras = () => extrasFor(planAt(app.date).tips, mainSlot().slot);
+// Als was mike5 eine Übung vorsieht: zuerst passend zur Grundübung, sonst irgendwann in der Woche
+function mike5Role(id) {
+  const { tips } = planAt(app.date);
+  if (!tips) return null;
+  const m = mike5Extras();
+  for (const [assist, core] of [[m.assist, m.core], [tips.extra.flat(), tips.core.flat()]]) {
+    if (assist.includes(id)) return 'assist';
+    if (core.includes(id)) return 'core';
+  }
+  return null;
+}
+const mike5Times = (id) => { const times = planAt(app.date).tips?.assist; return times && mike5Role(id) === 'assist' ? { ...times, id: 'mike5', name: 'mike5' } : null; };
+const isCore = (id) => mike5Role(id) === 'core';
 // Intervall einer Zusatzübung, je Übung gemerkt. Ohne eigene Wahl gilt mike5: Assistance mit dem
 // Intervall von dort, Core ohne Zeiten. Sonst das erste eigene Intervall.
 function extraOf({ exerciseId: id }) {
@@ -158,7 +191,7 @@ function pickExercise(onPick, startGroup = null, tips = []) {
     const recent = search.value.trim() ? [] : [...latest.keys()].map(app.catalog.get).filter((e) => !group || e.group === group).slice(0, 6);
     const advised = search.value.trim() ? [] : tips.map(app.catalog.get).filter((e) => e && (!group || e.group === group));
     list.replaceChildren(...(hits.length ? [
-      advised.length && h('h3', {}, 'Von mike5 für diesen Tag'), ...advised.map(item),
+      advised.length && h('h3', {}, 'Von mike5, passend zur Grundübung'), ...advised.map(item),
       recent.length && h('h3', {}, 'Zuletzt trainiert'), ...recent.map(item),
       recent.length && h('h3', {}, 'Alle Übungen'), ...hits.map(item),
     ].filter(Boolean) : [h('p', { class: 'empty' }, 'Keine Übung gefunden.')]));
@@ -314,7 +347,7 @@ const SYNC_AFTER = 6 * 36e5;
 
 const mike5Tips = () => { const m = mike5Extras(); return [...new Set([...m.assist, ...m.core])]; };
 
-// Assistance und Core des Tages zum Antippen
+// Assistance und Core passend zur Grundübung, zum Antippen
 function extrasPanel() {
   const m = mike5Extras();
   const done = new Set(mine().filter((l) => l.date === app.date).map((l) => l.exerciseId));
@@ -333,7 +366,7 @@ function extrasPanel() {
     part('Assistance', m.assist, t && `${plural(t.sets, 'Satz', 'Sätze')} je Übung, ${seconds(t)}${t.intensity ? `. Intensität: ${t.intensity.join(' / ')} %` : ''}`),
     part('Core', m.core, 'Jede Übung einmal, bis du nicht mehr kannst.'),
   ].filter(Boolean);
-  return parts.length > 0 && h('section', { class: 'panel stack' }, h('h2', {}, 'Zusatzübungen von mike5'), parts);
+  return parts.length > 0 && h('section', { class: 'panel stack' }, h('div', {}, h('h2', {}, 'Zusatzübungen von mike5'), h('p', { class: 'muted' }, `Passend zu ${mainSlot().name}`)), parts);
 }
 
 let syncing = null;
@@ -573,13 +606,7 @@ function planPanel() {
   const { sets, times, own } = interval;
   const nextTimes = profileFor(plan.nextSets, app.settings.times[plan.nextSets]);
   const guide = !own && TIMES[sets]?.guide;
-  const monday = L.weekStart(app.date);
-  const logs = mine().filter((l) => l.date && L.weekStart(l.date) === monday);
-  const rows = PLAN_GROUPS.map((g, i) => {
-    const ex = plan.ex[i] && app.catalog.get(plan.ex[i]);
-    return { g, ex, day: L.addDays(monday, i), done: slotLogs(logs, i, plan.ex[i]).length > 0 };
-  });
-  const next = rows.find((r) => r.day === app.date && !r.done) ?? rows.find((r) => !r.done);
+  const { rows, next } = planRows(plan);
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
     h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, own && `${intervalName(own)}: `, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times) : 'Zeiten fehlen'),
     h('div', { class: 'row small', style: 'margin:0 0 .8rem' },
@@ -589,7 +616,7 @@ function planPanel() {
     !own && plan.live?.intensity && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, 'Intensität je Satz: ', h('b', { class: 'num' }, `${plan.live.intensity.join(' / ')} %`)),
     TIMES[sets] && h('p', { class: 'small muted', style: 'margin:0 0 .6rem' }, intensity(sets)),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
-    h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex) : pickExercise((ex) => addBlock(ex), r.g)) },
+    h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex, false) : pickExercise((ex) => addBlock(ex, false), r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
       h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
@@ -710,13 +737,16 @@ function renderTrain() {
     app.blocks = []; saveDraft(); refresh(); toTop();
     toast(stateText(state, records.length ? `Gespeichert. Neuer Bestwert: ${records.map((r) => r.name).join(', ')}` : 'Training gespeichert.'));
   }), 'btn btn-primary btn-big btn-block');
+  // Wechselt die Grundübung, wechseln auch die Zusatzübungen
+  const main5 = JSON.stringify(mainSlot());
+  const changed = () => { saveDraft(); if (JSON.stringify(mainSlot()) !== main5) refresh(); };
   return [
     h('div', { class: 'row between' }, h('label', { class: 'row' }, h('span', { class: 'muted hide-s' }, 'Trainingstag'), date),
       h('button', { type: 'button', class: 'btn row', onclick: startTimer }, icon('timer'), 'Timer')),
     h('div', { class: 'grid2' },
       h('div', { class: 'stack' },
         app.blocks.map((b) => blockEditor(b, {
-          onChange: saveDraft,
+          onChange: changed,
           onRemove: () => { app.blocks = app.blocks.filter((x) => x !== b); saveDraft(); refresh(); },
           history: () => mine().filter((l) => l.exerciseId === b.exerciseId && l.date <= app.date),
         })),

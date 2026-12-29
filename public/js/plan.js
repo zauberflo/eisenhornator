@@ -89,10 +89,14 @@ export function planFor(iso) {
 }
 
 // ---------- Wochenplan aus mike5 ----------
-// Zusatzübungen, die mike5 für den Tag vorsieht. Am Wochenende gilt wie dort der Freitag.
-export function extrasFor(plan, iso) {
-  const day = Math.min(4, (fromIso(iso).getDay() + 6) % 7);
-  return { assist: plan?.extra?.[day] ?? [], core: plan?.core?.[day] ?? [], times: plan?.assist ?? null };
+// Assistance und Core, die mike5 zu einer Grundübung vorsieht. slot ist ihr Platz in der Woche, 0 bis 4.
+export const extrasFor = (plan, slot) => ({ assist: plan?.extra?.[slot] ?? [], core: plan?.core?.[slot] ?? [], times: plan?.assist ?? null });
+// Platz einer Grundübung in der Woche: genau diese Übung, sonst der Bereich, null wenn beides nicht passt.
+// lists sind die Wochenlisten, die der Reihe nach gelten (eigener Plan, dann mike5).
+export function slotOf({ exerciseId, group }, ...lists) {
+  for (const ex of lists) if (ex?.includes(exerciseId)) return ex.indexOf(exerciseId);
+  const i = PLAN_GROUPS.indexOf(group);
+  return i < 0 ? null : i;
 }
 const int = (n, min, max) => (Number.isInteger(n) && n >= min && n <= max ? n : null);
 
