@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as S from './store.js';
 import { h, icon, button, iconButton, toast, dialog, confirmDialog, busy, explain } from './ui.js';
 import { openTimer, testSound } from './timer.js';
-import { planFor, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek } from './plan.js';
+import { planFor, PLAN_GROUPS, TIMES, LATE_FROM, profileFor, timesFor, ownInterval, intervalName, intervalWeek, EXTRA, extraInterval, pickExtra } from './plan.js';
 
 const root = document.getElementById('root');
 const app = {
@@ -42,7 +42,7 @@ function pickRest({ key, late }, short) {
   saveSettings(); refresh();
 }
 // Zeiten eines Eintrags: gespeichert, sonst aus dem Profil der Satzzahl. Zusatzübungen
-// laufen meist ohne Timer und haben deshalb keine.
+// haben nur gespeicherte, weil ihr Intervall nicht an der Satzzahl hängt.
 function timesOf(l) {
   if (l.work) return l;
   if (l.isExtra) return null;
@@ -51,6 +51,8 @@ function timesOf(l) {
   const profile = profileFor(sets, app.settings.times[sets]);
   return timesFor(profile, plan?.sets === sets && plan.blockWeek >= profile?.lateFrom);
 }
+// Intervall einer Zusatzübung, je Übung gemerkt
+const extraOf = (block) => pickExtra(app.settings.extras, app.settings.extraFor[block.exerciseId]);
 const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
@@ -242,7 +244,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
     if (history) Object.assign(block, newBlock(ex, block.isExtra), { notes: block.notes });
     else Object.assign(block, { exerciseId: ex.id, name: ex.name });
-    drawTitle(); drawGuide(); cells = []; draw(); height.value = block.height ?? ''; onChange();
+    drawTitle(); drawGuide(); drawExtra(); cells = []; draw(); height.value = block.height ?? ''; onChange();
   }) });
   const drawTitle = () => title.replaceChildren(block.exerciseId ? `${block.exerciseId}: ${block.name}` : block.name || 'Übung zuordnen', h('small', {}, 'Übung ändern'));
   const guide = h('div');
@@ -250,7 +252,10 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const height = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 300, value: block.height ?? '', placeholder: '0', oninput: (e) => {
     block.height = Math.min(300, Math.max(0, Math.round(Number(e.target.value)))) || null; block.touched = true; onChange();
   } });
-  drawTitle(); drawGuide(); draw();
+  // Intervall und Timer gibt es nur für Zusatzübungen im laufenden Training
+  const extra = h('div', { style: 'margin:.75rem 0' });
+  const drawExtra = () => extra.replaceChildren(...(history && block.isExtra ? [extraPanel(block)] : []));
+  drawTitle(); drawGuide(); draw(); drawExtra();
   return h('section', { class: 'block' },
     h('div', { class: 'block-head' }, title, onRemove && iconButton('close', 'Übung entfernen', onRemove)),
     guide, hint,
@@ -259,8 +264,8 @@ function blockEditor(block, { onChange, onRemove, history }) {
       h('label', { class: 'field' }, h('span', {}, 'Höhe in cm'), height),
       h('div', { class: 'field' }, h('span', {}, 'Sätze'), h('div', { class: 'stepper' },
         button('−', () => resize(-1), 'step', { 'aria-label': 'Ein Satz weniger' }), count, button('+', () => resize(1), 'step', { 'aria-label': 'Ein Satz mehr' })))),
-    sets,
-    h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; onChange(); } }), 'Zusatzübung'),
+    extra, sets,
+    h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: block.isExtra, onchange: (e) => { block.isExtra = e.target.checked; drawExtra(); onChange(); } }), 'Zusatzübung'),
       h('input', { type: 'text', 'aria-label': 'Notiz', placeholder: 'Notiz', maxlength: 500, value: block.notes, style: 'flex:1 1 200px;width:auto', oninput: (e) => { block.notes = e.target.value; onChange(); } })));
 }
 
@@ -284,6 +289,55 @@ function weekPanel() {
     h('div', { class: 'week' }, n.map((d) => h('div', { class: `${days.has(d) ? 'done' : ''} ${d === today ? 'today' : ''}`, 'aria-label': `${fmtDate(d)}${days.has(d) ? ', trainiert' : ''}` },
       fmtDate(d, { weekday: 'short' }), h('i', { class: 'num' }, L.fromIso(d).getDate())))));
 }
+
+// ---------- Zusatzübungen: Intervall und Timer ----------
+const extraText = (i) => (i.name ? `${i.name}: ${i.work}/${i.rest} s` : seconds(i));
+
+function extraPanel(block) {
+  const current = extraOf(block);
+  const choose = (id) => { app.settings.extraFor[block.exerciseId] = id; saveSettings(); refresh(); };
+  return h('div', { class: 'stack', style: 'gap:.5rem' },
+    h('div', { class: 'row', style: 'align-items:end;flex-wrap:nowrap' },
+      h('div', { style: 'flex:1;min-width:0' }, select('Intervall der Zusatzübung', current?.id ?? 'none', [...app.settings.extras.map((i) => [i.id, extraText(i)]), ['none', 'Ohne Zeiten']], choose)),
+      current && h('button', { type: 'button', class: 'btn row', 'aria-label': `Timer für ${block.name}`, onclick: () => {
+        openTimer({ sets: block.levels.length, work: current.work, rest: current.rest }, block.name, app.settings.loud !== false);
+      } }, icon('timer'), 'Timer')),
+    h('div', { class: 'row small' },
+      current && button('Intervall anpassen', () => editExtra(current), 'btn-link inline'),
+      button('Neues Intervall', () => editExtra(null, choose), 'btn-link inline')));
+}
+
+function editExtra(old, created = () => {}) {
+  const input = (value, min) => h('input', { type: 'number', inputmode: 'numeric', min, max: 600, required: true, value: value ?? '' });
+  const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+  const name = h('input', { maxlength: 40, value: old?.name ?? '', placeholder: 'zum Beispiel Arme' });
+  const work = input(old?.work, 5);
+  const rest = input(old?.rest, 0);
+  const s = app.settings;
+  const d = dialog(old ? 'Intervall bearbeiten' : 'Intervall für Zusatzübungen', h('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    const next = extraInterval({ ...old, name: name.value, work: work.value, rest: rest.value });
+    s.extras = old ? s.extras.map((i) => (i.id === old.id ? next : i)) : [...s.extras, next];
+    if (!old) created(next.id);
+    saveSettings(); d.close(); refresh();
+    toast(old ? 'Intervall geändert.' : 'Intervall angelegt.');
+  } }, field('Name (freiwillig)', name),
+  h('div', { class: 'fields' }, field('Arbeit in Sekunden', work), field('Pause in Sekunden', rest)),
+  h('p', { class: 'small muted' }, 'Die Zahl der Sätze übernimmt der Timer aus der Übung.'),
+  h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, 'Intervall speichern'),
+  old && button('Intervall löschen', () => {
+    const before = s.extras;
+    s.extras = before.filter((i) => i.id !== old.id);
+    saveSettings(); d.close(); refresh();
+    toast('Intervall gelöscht.', { action: 'Rückgängig', onAction: () => { s.extras = before; saveSettings(); refresh(); } });
+  }, 'btn btn-block')));
+}
+
+const extraList = () => h('div', { class: 'stack' },
+  app.settings.extras.length > 0 && h('div', { class: 'big5' }, app.settings.extras.map((i) => h('button', { type: 'button', 'aria-label': `${extraText(i)} bearbeiten`, onclick: () => editExtra(i) },
+    h('b', {}, i.name || `${i.work}-${i.rest}`), h('span', { class: 'small muted num' }, seconds(i))))),
+  h('p', { class: 'small muted' }, 'Beim Training wählst du je Zusatzübung eines davon. Ohne Auswahl gilt das erste.'),
+  button('Intervall für Zusatzübungen anlegen', () => editExtra()));
 
 const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
 const bothRests = (p) => (p.late === p.rest ? seconds(p) : `${seconds(p)}, ab Woche ${p.lateFrom} nur ${p.late} s Pause`);
@@ -417,7 +471,7 @@ function editInterval(old) {
 
 function startTimer() {
   const { sets, times } = currentInterval();
-  const run = () => openTimer({ sets, ...currentInterval().times }, app.blocks[0]?.name ?? plural(sets, 'Satz', 'Sätze'), app.settings.loud !== false);
+  const run = () => openTimer({ sets, ...currentInterval().times }, app.blocks.find((b) => !b.isExtra)?.name ?? plural(sets, 'Satz', 'Sätze'), app.settings.loud !== false);
   if (times) run(); else askTimes(sets, () => { refresh(); run(); });
 }
 
@@ -427,7 +481,12 @@ function renderTrain() {
   } });
   const save = button('Training speichern', () => busy(save, async () => {
     const { sets, times } = currentInterval();
-    const logs = app.blocks.map((b) => ({ ...b, ...(!b.isExtra && b.levels.length === sets ? times : {}), userId: me(), date: app.date, notes: b.notes.trim() }));
+    const timesFrom = (b) => {
+      if (!b.isExtra) return b.levels.length === sets ? times : {};
+      const extra = extraOf(b);
+      return extra ? { work: extra.work, rest: extra.rest } : {};
+    };
+    const logs = app.blocks.map((b) => ({ ...b, ...timesFrom(b), userId: me(), date: app.date, notes: b.notes.trim() }));
     const { logs: saved, state } = await S.addLogs(logs);
     setLogs([...saved.map(enrich), ...app.logs]);
     const records = saved.filter((l) => app.notes.get(l.id)?.record);
@@ -875,6 +934,8 @@ function renderMore() {
         return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
           h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? bothRests(t) : 'Zeiten eintragen'));
       })),
+      h('h3', {}, 'Zusatzübungen'),
+      extraList(),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.loud !== false, onchange: (e) => { s.loud = e.target.checked; saveSettings(); } }), 'Ton auch im Stummmodus'),
       h('p', { class: 'small muted' }, 'Auf dem iPhone unterbricht das laufende Musik. Ohne Haken läuft die Musik weiter, im Stummmodus bleibt der Timer dann aber lautlos.'),
       h('div', { class: 'row' }, button('Timer starten', startTimer), button('Ton testen', () => testSound(s.loud !== false)))),
@@ -918,6 +979,10 @@ async function start() {
       app.settings.intervals = [...[4, 6, 8].map((sets) => ownInterval({ ...TIMES[sets], sets })), ...(mode === 'own' && old ? [old] : [])];
       if (mode === 'own' && old) app.settings.active = old.id;
       delete app.settings.mode; delete app.settings.interval;
+      S.local.set(`eh_settings_${name}`, app.settings);
+    }
+    if (!app.settings.extras) {
+      Object.assign(app.settings, { extras: [extraInterval(EXTRA)], extraFor: {} });
       S.local.set(`eh_settings_${name}`, app.settings);
     }
     app.teamCode = account.teamCode;
