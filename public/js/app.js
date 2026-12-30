@@ -18,6 +18,8 @@ const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'A
 const de = (n, digits = 1) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
 const level = (n) => `S${de(n)}`;
 const fmtDate = (iso, opts = { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) => (iso ? L.fromIso(iso).toLocaleDateString('de-DE', opts) : 'Ohne Datum');
+// Jede Art von Wert hat ihre eigene Farbe, siehe „Werte“ in app.css
+const val = (kind, ...text) => h('span', { class: `v-${kind} num` }, text);
 const shortDate = (iso) => fmtDate(iso, { day: '2-digit', month: '2-digit' });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const me = () => app.account.name;
@@ -224,7 +226,8 @@ function adviceHint(block, logs, apply) {
   const n = block.levels.length;
   const a = L.advise(logs, { date: app.date, sets: n, piston: block.piston, days: L.trainingDays(mine()), step: step(), setsOf, rule: block.isExtra ? null : TIMES[n] });
   const old = !a && logs.find((l) => l.levels.length); // alter Eintrag ohne Kolben
-  if (old) return [h('span', {}, `Zuletzt am ${shortDate(old.date)}: ${listLevels(old.levels)}, Kolben unbekannt.`)];
+  const line = (label, ...rest) => h('p', {}, `${label}: `, rest);
+  if (old) return [line(`Zuletzt am ${shortDate(old.date)}`, val('level', listLevels(old.levels)), ', Kolben unbekannt')];
   if (!a) return [h('span', {}, 'Diese Übung hast du noch nicht eingetragen. S5 ist nur ein Startwert.')];
   const { last, ref, year, next } = a;
   const nSets = plural(n, 'Satz', 'Sätzen');
@@ -237,14 +240,15 @@ function adviceHint(block, logs, apply) {
     sets: '',
   }[a.reason];
   const text = [
-    `Zuletzt am ${shortDate(last.date)}: ${listLevels(last.levels, last.piston)}.`,
-    never && `Mit P${block.piston} noch nie, deshalb Stufen mit ähnlicher Last.`,
-    ref !== last && `Mit ${nSets} am ${fmtDate(ref.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}: ${listLevels(ref.levels, ref.piston)}.`,
-    year && year !== ref && `Vor einem Jahr mit ${nSets}: ${listLevels(year.levels, year.piston)}${Math.abs(a.diff) < 0.2 ? ', gleich viel wie zuletzt' : `, ${de(Math.abs(a.diff))} kg ${a.diff > 0 ? 'weniger' : 'mehr'} als zuletzt`}.`,
-    reason,
-  ].filter(Boolean).join(' ');
+    line(`Zuletzt am ${shortDate(last.date)}`, val('level', listLevels(last.levels, last.piston))),
+    never && h('p', {}, `Mit P${block.piston} noch nie, deshalb Stufen mit ähnlicher Last.`),
+    ref !== last && line(`Mit ${nSets} am ${fmtDate(ref.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`, val('level', listLevels(ref.levels, ref.piston))),
+    year && year !== ref && line(`Vor einem Jahr mit ${nSets}`, val('level', listLevels(year.levels, year.piston)),
+      Math.abs(a.diff) < 0.2 ? ', gleich viel wie zuletzt' : [', ', val('kg', `${de(Math.abs(a.diff))} kg`), ` ${a.diff > 0 ? 'weniger' : 'mehr'} als zuletzt`]),
+    reason && h('p', {}, reason),
+  ];
   const show = next && !never && (next.levels.join() !== block.levels.join() || next.piston !== block.piston);
-  return [h('span', {}, text), show && button(`${listLevels(next.levels, next.piston !== block.piston && next.piston)} ${a.reason === 'sets' ? 'übernehmen' : 'versuchen'}`, () => apply(next))].filter(Boolean);
+  return [h('div', { class: 'facts' }, text), show && button(`${listLevels(next.levels, next.piston !== block.piston && next.piston)} ${a.reason === 'sets' ? 'übernehmen' : 'versuchen'}`, () => apply(next))].filter(Boolean);
 }
 
 function blockEditor(block, { onChange, onRemove, history }) {
@@ -291,10 +295,10 @@ function blockEditor(block, { onChange, onRemove, history }) {
     if (cells.length !== block.levels.length) {
       cells = block.levels.map((_, i) => {
         const lv = h('strong', { class: 'num' });
-        const kg = h('span', { class: 'kg num' });
+        const kg = h('span', { class: 'kg v-kg num' });
         const live = history && (block.isExtra ? extraOf(block) : currentInterval().live);
         const goal = live?.intensity?.length === block.levels.length && live.intensity[i];
-        return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}${goal ? `, ${goal} %` : ''}`), lv, kg,
+        return { lv, kg, el: h('div', { class: 'set', role: 'group', 'aria-label': `Satz ${i + 1}` }, h('span', {}, `Satz ${i + 1}`, goal && [' ', val('int', `${goal} %`)]), lv, kg,
           h('div', {}, button('−', () => change(i, -1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe runter` }),
             button('+', () => change(i, 1), 'step', { 'aria-label': `Satz ${i + 1}: Stufe rauf` }))) };
       });
@@ -358,12 +362,12 @@ function extrasPanel() {
         const open = app.blocks.some((b) => b.exerciseId === ex.id);
         return h('div', { class: 'big5-row' }, h('button', { type: 'button', disabled: open, onclick: () => addBlock(ex, true) },
           h('span', { class: 'grow' }, h('b', {}, ex.name), h('span', { class: 'muted small num' }, ` Nr.\u00a0${ex.id}`)),
-          h('span', { class: 'small muted' }, done.has(ex.id) ? 'erledigt' : open ? 'gewählt' : '')), guideLink(ex));
+          h('span', { class: `small ${done.has(ex.id) ? 'finished' : 'muted'}` }, done.has(ex.id) ? 'erledigt' : open ? 'gewählt' : '')), guideLink(ex));
       })));
   };
   const t = m.times;
   const parts = [
-    part('Assistance', m.assist, t && `${plural(t.sets, 'Satz', 'Sätze')} je Übung, ${seconds(t)}${t.intensity ? `. Intensität: ${t.intensity.join(' / ')} %` : ''}`),
+    part('Assistance', m.assist, t && [`${plural(t.sets, 'Satz', 'Sätze')} je Übung, `, secondsColored(t), t.intensity && ['. Intensität: ', percent(t.intensity)]]),
     part('Core', m.core, 'Jede Übung einmal, bis du nicht mehr kannst.'),
   ].filter(Boolean);
   return parts.length > 0 && h('section', { class: 'panel stack' }, h('div', {}, h('h2', {}, 'Zusatzübungen von mike5'), h('p', { class: 'muted' }, `Passend zu ${mainSlot().name}`)), parts);
@@ -576,19 +580,23 @@ function editExtra(old, created = () => {}) {
 
 const extraList = () => h('div', { class: 'stack' },
   app.settings.extras.length > 0 && h('div', { class: 'big5' }, app.settings.extras.map((i) => h('button', { type: 'button', 'aria-label': `${extraText(i)} bearbeiten`, onclick: () => editExtra(i) },
-    h('b', {}, i.name || `${i.work}-${i.rest}`), h('span', { class: 'small muted num' }, seconds(i))))),
+    h('b', {}, i.name || `${i.work}-${i.rest}`), h('span', { class: 'small muted num' }, secondsColored(i))))),
   h('p', { class: 'small muted' }, 'Beim Training wählst du je Zusatzübung eines davon. Ohne Auswahl gilt das erste, bei Übungen aus mike5 die Vorgabe von dort.'),
   button('Intervall für Zusatzübungen anlegen', () => editExtra()));
 
 const seconds = (t) => `${t.work} s Arbeit, ${t.rest} s Pause`;
 const bothRests = (p) => (p.late === p.rest ? seconds(p) : `${seconds(p)}, ab Woche ${p.lateFrom} nur ${p.late} s Pause`);
+// Dieselben Angaben in Farbe
+const secondsColored = (t) => [val('work', `${t.work} s Arbeit`), ', ', val('rest', `${t.rest} s Pause`)];
+const bothRestsColored = (p) => [secondsColored(p), p.late !== p.rest && [`, ab Woche ${p.lateFrom} nur `, val('rest', `${p.late} s Pause`)]];
+const percent = (list) => val('int', `${list.join(' / ')} %`);
 
 // Umschalter zwischen normaler und verkürzter Pause. Ohne verkürzte Pause ein Weg, sie einzutragen.
 function restSwitch(interval) {
   const { profile, short, late, week, own } = interval;
   if (!profile) return null;
   if (profile.late === profile.rest) return h('p', { class: 'small', style: 'margin:0 0 .8rem' }, h('span', { class: 'muted' }, 'Keine Pausenverkürzung. '), button('Eintragen', () => adjust(interval), 'btn-link inline'));
-  return h('div', { class: 'field', style: 'margin-bottom:.8rem' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Pause' },
+  return h('div', { class: 'field', style: 'margin-bottom:.8rem' }, h('div', { class: 'seg seg-rest', role: 'group', 'aria-label': 'Pause' },
     [[false, `Pause ${profile.rest} s`], [true, `Verkürzt ${profile.late} s`]].map(([v, t]) => button(t, () => pickRest(interval, v), '', { 'aria-pressed': String(v === short) }))),
   h('p', { class: 'small muted' }, short !== late ? `Von Hand gewählt, gilt bis zum Ende dieses ${own ? 'Intervalls' : 'Blocks'}.`
     : `Woche ${Math.max(1, week)} im ${own ? 'Intervall' : 'Block'}. ${late ? 'Die Pause ist jetzt verkürzt.' : `Ab Woche ${profile.lateFrom} verkürzt sich die Pause von selbst.`}`));
@@ -608,18 +616,18 @@ function planPanel() {
   const guide = !own && TIMES[sets]?.guide;
   const { rows, next } = planRows(plan);
   return h('section', { class: 'panel' }, h('div', { class: 'row between' }, h('h2', {}, `Big 5, Block ${plan.block} von 10`), h('span', { class: 'muted num' }, `KW ${plan.week}`)),
-    h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, own && `${intervalName(own)}: `, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? seconds(times) : 'Zeiten fehlen'),
+    h('p', { class: 'small', style: 'margin:.3rem 0 .6rem' }, own && `${intervalName(own)}: `, h('b', {}, plural(sets, 'Satz', 'Sätze')), ', ', times ? secondsColored(times) : 'Zeiten fehlen'),
     h('div', { class: 'row small', style: 'margin:0 0 .8rem' },
       button(times ? 'Anpassen' : 'Zeiten eintragen', () => adjust(interval), 'btn-link inline'),
       button('Wechseln', chooseInterval, 'btn-link inline')),
     restSwitch(interval),
-    !own && plan.live?.intensity && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, 'Intensität je Satz: ', h('b', { class: 'num' }, `${plan.live.intensity.join(' / ')} %`)),
+    !own && plan.live?.intensity && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, 'Intensität je Satz: ', percent(plan.live.intensity)),
     TIMES[sets] && h('p', { class: 'small muted', style: 'margin:0 0 .6rem' }, intensity(sets)),
     guide && h('p', { class: 'small', style: 'margin:0 0 .6rem' }, h('a', { href: guide, target: '_blank', rel: 'noopener' }, 'Anleitung zu diesem Intervall')),
     h('div', { class: 'big5' }, rows.map((r) => h('div', { class: 'big5-row' }, h('button', { type: 'button', onclick: () => (r.ex ? addBlock(r.ex, false) : pickExercise((ex) => addBlock(ex, false), r.g)) },
       h('span', { class: 'day-name muted small' }, fmtDate(r.day, { weekday: 'short' })),
       h('span', { class: 'grow' }, h('b', {}, r.ex ? r.ex.name : `${GROUPS[r.g].big5} auswählen`), r.ex && h('span', { class: 'muted small num' }, ` Nr.\u00a0${r.ex.id}`)),
-      h('span', { class: `small ${r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
+      h('span', { class: `small ${r.done ? 'finished' : r === next ? 'next' : 'muted'}` }, r.done ? 'erledigt' : r === next ? 'ist dran' : '')), guideLink(r.ex)))),
     h('p', { class: 'small muted', style: 'margin-top:.6rem' }, own ? `Ab ${shortDate(plan.next)} neuer Block mit anderen Übungen. Dein Intervall bleibt.` : `Ab ${shortDate(plan.next)} neuer Block mit ${plan.nextSets} Sätzen${nextTimes ? `: ${bothRests(nextTimes)}` : ''}.`),
     h('p', { class: 'small muted', style: 'margin-top:.3rem' }, plan.tips ? 'Diese Woche mit mike5 abgeglichen.' : !mike5Token() && button('Mit mike5 abgleichen', () => show('more'), 'btn-link inline')),
     h('a', { class: 'btn row center', style: 'margin-top:.9rem;text-decoration:none;color:inherit', href: MIKE5_URL, target: '_blank', rel: 'noopener' }, 'In mike5 öffnen', icon('open')));
@@ -675,7 +683,7 @@ function intervalList(done = () => {}) {
     edit && iconButton('edit', `${title} bearbeiten`, () => { done(); editInterval(edit); }));
   return h('div', { class: 'stack' }, h('div', { class: 'big5' },
     row(null, 'Nach Jahresplan', 'Satzzahl wechselt alle fünf Wochen'),
-    intervals.map((i) => row(i.id, intervalName(i), `${plural(i.sets, 'Satz', 'Sätze')}, ${bothRests(profileFor(i.sets, i))}`, i))),
+    intervals.map((i) => row(i.id, intervalName(i), [`${plural(i.sets, 'Satz', 'Sätze')}, `, bothRestsColored(profileFor(i.sets, i))], i))),
   button('Intervall anlegen', () => { done(); editInterval(); }));
 }
 
@@ -783,9 +791,9 @@ function entryCard(l) {
       h('p', { class: 'small muted' }, [app.account.isMaster && l.userId, l.piston ? `P${l.piston}` : 'Kolben unbekannt', l.height && `Höhe ${l.height} cm`, l.isExtra && 'Zusatzübung'].filter(Boolean).join(', '))),
     h('div', {}, iconButton('edit', 'Bearbeiten', () => editEntry(l)), iconButton('trash', 'Löschen', () => removeEntry(l)))),
     !l.name && h('span', { class: 'tag warn' }, 'Beim Speichern war keine Übung gewählt. Über den Stift zuordnen.'),
-    h('div', { class: 'levels num' }, l.levels.map((s) => h('span', {}, level(s), ' ', L.kgFor(l.piston, s) != null && h('small', {}, `${de(L.kgFor(l.piston, s), 2)} kg`)))),
+    h('div', { class: 'levels num' }, l.levels.map((s) => h('span', {}, level(s), ' ', L.kgFor(l.piston, s) != null && h('small', { class: 'v-kg' }, `${de(L.kgFor(l.piston, s), 2)} kg`)))),
     h('div', { class: 'row' }, t && h('span', { class: `tag ${t[2]}` }, icon(t[0]), t[1] ?? `${note.diff > 0 ? '+' : '−'}${de(Math.abs(note.diff))} kg`),
-      note.record && h('span', { class: 'tag record' }, 'Bestwert'), avg != null && h('span', { class: 'tag num' }, `Schnitt ${de(avg)} kg`)),
+      note.record && h('span', { class: 'tag record' }, 'Bestwert'), avg != null && h('span', { class: 'tag num' }, 'Schnitt ', val('kg', `${de(avg)} kg`))),
     l.notes && h('p', { class: 'small muted' }, l.notes));
 }
 
@@ -905,7 +913,7 @@ async function importCsv(input) {
 }
 
 // ---------- Fortschritt ----------
-function plot({ points, bars, goal, unit, label }) {
+function plot({ points, bars, goal, unit, label, kind }) {
   const W = innerWidth < 600 ? 340 : 640, H = 220, X = 40, B = 24, T = 12;
   const data = points ?? bars;
   const values = data.map((d) => d.y);
@@ -932,11 +940,11 @@ function plot({ points, bars, goal, unit, label }) {
     bars && data.map((d, i) => {
       if (!d.y) return null;
       const w = Math.min(24, slot - 6), l = x(i) - w / 2, top = y(d.y), base = y(0);
-      return h('path', { class: 'bar', d: `M${l} ${base}V${top + 4}q0-4 4-4h${w - 8}q4 0 4 4V${base}z` });
+      return h('path', { class: `bar${goal && d.y >= goal ? ' reached' : ''}`, d: `M${l} ${base}V${top + 4}q0-4 4-4h${w - 8}q4 0 4 4V${base}z` });
     }),
     labelIdx.map((i) => text(x(i), H - 4, data[i].x, points && i === data.length - 1 && data.length > 1 ? 'end' : 'middle')),
     data.map((_, i) => h('rect', { class: 'hit', x: x(i) - hitW / 2, y: 0, width: hitW, height: H, onpointerenter: () => showTip(i), onpointerdown: () => showTip(i), onpointerleave: hide })));
-  return h('div', { class: 'chart' }, h('p', { class: 'small muted' }, unit), svg, tip);
+  return h('div', { class: `chart ${kind === 'kg' ? 'chart-kg' : ''}` }, h('p', { class: 'small muted' }, unit), svg, tip);
 }
 
 function renderProgress() {
@@ -965,30 +973,30 @@ function renderProgress() {
     const unit = byPower ? 'Punkte' : 'kg';
     box.replaceChildren(
       h('dl', { class: 'stats num' },
-        h('div', {}, h('dt', {}, 'Schwerster Satz'), h('dd', {}, `${de(L.maxKg(best), 2)} `, h('small', {}, `kg am ${fmtDate(best.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`))),
-        h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', {}, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg im Schnitt'))),
+        h('div', {}, h('dt', {}, 'Schwerster Satz'), h('dd', { class: 'v-kg' }, `${de(L.maxKg(best), 2)} `, h('small', {}, `kg am ${fmtDate(best.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`))),
+        h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', { class: diff > 0 ? 'up' : diff < 0 ? 'down' : null }, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg im Schnitt'))),
         h('div', {}, h('dt', {}, 'Trainiert'), h('dd', {}, `${items.length} `, h('small', {}, 'Mal')))),
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Diagramm zeigt' }, [['kg', 'Last'], ['power', 'Power-Index']].map(([v, t]) => button(t, () => { app.progressMode = v; draw(); }, '', { 'aria-pressed': String(app.progressMode === v) }))),
-      shown.length < items.length && h('p', { class: 'small muted' }, `${plural(items.length - shown.length, 'Training fehlt', 'Trainings fehlen')} im Power-Index, weil die Zeiten nicht bekannt sind. Für Grundübungen trägst du sie unter „Mehr“ ein.`),
-      shown.length > 0 && plot({ unit: byPower ? 'Power-Index je Training' : 'Durchschnittslast je Training in kg', label: `Verlauf ${byPower ? 'des Power-Index' : 'der Durchschnittslast'}, ${shown.length} Trainings`,
+      shown.length === items.length ? '' : h('p', { class: 'small muted' }, `${plural(items.length - shown.length, 'Training fehlt', 'Trainings fehlen')} im Power-Index, weil die Zeiten nicht bekannt sind. Für Grundübungen trägst du sie unter „Mehr“ ein.`),
+      !shown.length ? '' : plot({ kind: byPower ? 'power' : 'kg', unit: byPower ? 'Power-Index je Training' : 'Durchschnittslast je Training in kg', label: `Verlauf ${byPower ? 'des Power-Index' : 'der Durchschnittslast'}, ${shown.length} Trainings`,
         points: shown.map((l) => ({ x: L.daysBetween(items[0].date, items.at(-1).date) > 300 ? fmtDate(l.date, { month: '2-digit', year: 'numeric' }) : shortDate(l.date), y: value(l), tip: `${fmtDate(l.date)}: ${de(value(l))} ${unit}` })) }),
       h('details', { class: 'more' }, h('summary', {}, 'Als Tabelle'), h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'), h('th', { class: 'num' }, 'Power'))),
-        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num' }, `${de(L.avgKg(l))} kg`), h('td', { class: 'num' }, power(l) == null ? '–' : de(power(l))))))))));
+        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num v-kg' }, `${de(L.avgKg(l))} kg`), h('td', { class: 'num v-power' }, power(l) == null ? '–' : de(power(l))))))))));
   }
   draw();
   const counts = Object.entries(GROUPS).map(([id, g]) => ({ name: g.name, n: recent.filter((l) => l.group === id).length }));
   const top = Math.max(1, ...counts.map((c) => c.n));
   return [
     h('section', { class: 'panel' }, h('dl', { class: 'stats num' },
-      h('div', {}, h('dt', {}, 'Serie'), h('dd', {}, `${streak} `, h('small', {}, streak === 1 ? 'Woche mit Ziel' : 'Wochen mit Ziel'))),
+      h('div', {}, h('dt', {}, 'Serie'), h('dd', { class: 'gold' }, `${streak} `, h('small', {}, streak === 1 ? 'Woche mit Ziel' : 'Wochen mit Ziel'))),
       h('div', {}, h('dt', {}, 'Letzte 4 Wochen'), h('dd', {}, `${L.trainingDays(recent).size} `, h('small', {}, 'Trainingstage'))),
       h('div', {}, h('dt', {}, 'Insgesamt'), h('dd', {}, `${L.trainingDays(logs).size} `, h('small', {}, 'Trainingstage'))))),
     options.length > 0 && h('section', { class: 'panel stack' }, h('h2', {}, 'Fortschritt je Übung'),
       select('Übung', app.progressKey, options.map((o) => [o.k, `${o.name} (${o.n})`]), (v) => { app.progressKey = v; draw(); }), box),
     h('div', { class: 'grid2' },
       h('section', { class: 'panel' }, h('h2', {}, 'Trainingstage pro Woche'),
-        plot({ goal, unit: `Letzte 12 Wochen, gestrichelt dein Ziel von ${goal}`, label: `Trainingstage der letzten 12 Wochen: ${weeks.map((w) => w.days).join(', ')}`,
+        plot({ goal, unit: `Letzte 12 Wochen. Gestrichelt: dein Ziel von ${goal}. Grün: Ziel erreicht.`, label: `Trainingstage der letzten 12 Wochen: ${weeks.map((w) => w.days).join(', ')}`,
           bars: weeks.map((w) => ({ x: shortDate(w.start), y: w.days, tip: `Woche ab ${shortDate(w.start)}: ${plural(w.days, 'Tag', 'Tage')}` })) })),
       h('section', { class: 'panel' }, h('h2', {}, 'Verteilung der letzten 4 Wochen'),
         h('div', { class: 'meters' }, counts.map((c) => h('div', { class: 'meter' }, h('span', {}, c.name), h('div', {}, h('i', { style: `display:block;width:${(c.n / top) * 100}%` })), h('span', { class: 'num' }, c.n)))),
@@ -1017,14 +1025,14 @@ function renderTeam() {
     };
   }).sort((a, b) => (b.power ?? -1) - (a.power ?? -1));
   const open = rows.reduce((s, r) => s + r.base - r.known, 0);
-  const val = (v, unit, digits = 0) => (v == null ? '–' : `${de(v, digits)} ${unit}`);
+  const fmt = (v, unit, digits = 0) => (v == null ? '–' : `${de(v, digits)} ${unit}`);
   return [
     h('section', { class: 'panel stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Team Power Index'),
       h('div', { class: 'chips' }, [['30', '30 Tage'], ['ALL', 'Gesamt']].map(([v, t]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(app.teamRange === v), onclick: () => { app.teamRange = v; refresh(); } }, t)))),
     h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Power'), h('th', { class: 'num' }, 'Intensität'), h('th', { class: 'num' }, 'Woche'), h('th', { class: 'num' }, app.date === today ? 'Heute Ø' : `${shortDate(app.date)} Ø`), h('th', { class: 'num' }, 'Bester Satz'), h('th', {}, ''))),
-      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name), r.name === me() && h('span', { class: 'muted' }, ' (du)')), h('td', { class: 'num' }, h('b', {}, r.power == null ? '–' : de(r.power))), h('td', { class: 'num' }, val(r.intensity, '%')),
-        h('td', { class: 'num' }, plural(r.week, 'Tag', 'Tage')), h('td', { class: 'num' }, val(r.day, 'kg', 1)), h('td', { class: 'num' }, val(r.best, 'kg', 1)),
+      h('tbody', { class: 'num' }, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name), r.name === me() && h('span', { class: 'muted' }, ' (du)')), h('td', { class: 'num v-power' }, h('b', {}, r.power == null ? '–' : de(r.power))), h('td', { class: 'num v-int' }, fmt(r.intensity, '%')),
+        h('td', { class: 'num' }, plural(r.week, 'Tag', 'Tage')), h('td', { class: 'num v-kg' }, fmt(r.day, 'kg', 1)), h('td', { class: 'num v-kg' }, fmt(r.best, 'kg', 1)),
         h('td', { class: 'num' }, r.name !== me() && iconButton('close', `${r.name} aus dem Team nehmen`, () => removeMember(r.name)))))))),
     open > 0 && h('div', { class: 'hint row between' }, h('span', {}, `${plural(open, 'Grundübung zählt', 'Grundübungen zählen')} noch nicht mit, weil die Zeiten zur Satzzahl fehlen.`), button('Zeiten eintragen', () => show('more'), 'btn')),
     h('p', { class: 'small muted' }, 'Power ist der Schnitt aller Grundübungen: Last in kg, gewichtet mit Satzzahl, Arbeits- und Pausenzeit. Bei 4 Sätzen mit 50 s Arbeit und 80 s Pause entspricht er genau den kg. Intensität ist die durchschnittliche Stufe im Verhältnis zu Stufe 12, ohne Kolben und Zeiten.')),
@@ -1180,8 +1188,8 @@ function renderMore() {
       h('h3', {}, 'Zeiten im Jahresplan'),
       h('div', { class: 'big5' }, Object.keys(TIMES).map(Number).map((n) => {
         const t = profileFor(n, s.times[n]);
-        return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', {}, `${n} Sätze`),
-          h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? bothRests(t) : 'Zeiten eintragen'));
+        return h('button', { type: 'button', onclick: () => askTimes(n, refresh) }, h('b', { style: 'white-space:nowrap' }, `${n} Sätze`),
+          h('span', { class: `small num ${t ? 'muted' : 'next'}` }, t ? bothRestsColored(t) : 'Zeiten eintragen'));
       })),
       h('h3', {}, 'Zusatzübungen'),
       extraList(),
@@ -1196,6 +1204,7 @@ function renderMore() {
         h('p', { class: 'small muted' }, '01.01.2026;max;29;26;0;S9.5,S9,S9;Nein;gut gelaufen'),
         h('p', { class: 'small muted' }, 'Für die Übung reicht die Nummer.'))),
     h('section', { class: 'panel help' }, h('h2', {}, 'So liest du die Werte'), h('dl', {},
+      h('div', {}, h('dt', {}, 'Farben'), h('dd', {}, val('level', 'Stufe'), ', ', val('kg', 'Last in kg'), ', ', val('work', 'Arbeit'), ', ', val('rest', 'Pause'), ', ', val('int', 'Intensität'), '. Mehr als zuletzt ist ', h('span', { class: 'up' }, 'grün'), ', weniger ', h('span', { class: 'down' }, 'rot'), '.')),
       h('div', {}, h('dt', {}, 'Schnitt'), h('dd', {}, 'Durchschnittliche Last aller Sätze einer Übung, berechnet aus Kolben und Stufe.')),
       h('div', {}, h('dt', {}, '+ oder − kg'), h('dd', {}, 'Vergleich mit deinem vorherigen Training derselben Übung. Unter 0,2 kg Unterschied steht „Gehalten“.')),
       h('div', {}, h('dt', {}, 'Power-Index'), h('dd', {}, 'Macht Trainings mit verschiedener Satzzahl vergleichbar. Mehr Arbeit und weniger Pause erhöhen den Wert bei gleicher Last. Er ist ein Rechenwert, keine Messung.')),
