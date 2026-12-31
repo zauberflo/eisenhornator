@@ -2,7 +2,7 @@
 
 Trainingstagebuch für das Training am Eisenhorn, angelehnt an das mike5-Konzept: eine Grundübung pro Tag, fünf Trainingstage pro Woche, Intervallwechsel alle fünf Wochen. Privates Projekt, nicht von Eisenhorn.
 
-Live: https://eisenhornator.web.app
+Live: https://eisenhornator.web.app und https://eisenhornator.fglab.dev (dieselbe App)
 
 ## Aufbau
 
@@ -16,6 +16,7 @@ Live: https://eisenhornator.web.app
 | `public/js/store.js` | Firestore, Anmeldung, Einstellungen |
 | `public/js/app.js` | Oberfläche |
 | `firestore.rules` | Zugriffsregeln der Datenbank |
+| `cloudflare/worker.js` | Reicht eisenhornator.fglab.dev an Firebase durch, siehe unten |
 | `tools/excel_zu_csv.py` | Wandelt das Excel-Tagebuch in eine importierbare CSV um |
 | `tools/github-einrichten.sh` | Erlaubt GitHub einmalig das Veröffentlichen |
 | `archiv/` | Alte Stände und Import-Skripte. Achtung: `import_logs.py` löscht zuerst alle Einträge aller Nutzer |
@@ -37,6 +38,10 @@ firebase deploy --only hosting,firestore:rules
 ```
 
 Beides gehört zusammen: Die Regeln lassen nur noch gehashte Passwörter zu, die alte App-Version kann damit keine Konten mehr anlegen.
+
+### Zweite Adresse
+
+eisenhornator.fglab.dev ist ein Cloudflare Worker (`eisenhornator`), der jede Anfrage an eisenhornator.web.app weitergibt. Neue App-Versionen erscheinen dort von selbst. Nur Änderungen an `cloudflare/worker.js` müssen von Hand in Cloudflare übernommen werden. Browser trennen gespeicherte Daten je Adresse: Die Anmeldung in der App und bei mike5 ist auf jeder Adresse einmal nötig, die Trainingseinträge sind dieselben.
 
 ## Master-Konto
 
