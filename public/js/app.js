@@ -10,7 +10,7 @@ const root = document.getElementById('root');
 const app = {
   account: null, catalog: null, logs: [], notes: new Map(), view: 'train', date: L.isoDate(),
   blocks: [], settings: null, team: [], filter: { user: 'ALL', year: 'ALL', month: 'ALL', group: 'ALL', text: '' },
-  limit: 20, progressKey: null, progressMode: 'kg', teamRange: '30', teamCode: null,
+  limit: 20, progressKey: null, progressMode: 'strength', trendOpen: new Set(), teamRange: '30', teamCode: null,
 };
 const DEFAULTS = { goal: 5, active: null, times: {}, half: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -101,6 +101,9 @@ function extraOf({ exerciseId: id }) {
   const fromMike5 = (!pick || pick === 'mike5') && mike5Times(id);
   return fromMike5 || pickExtra(app.settings.extras, pick ?? (isCore(id) ? 'none' : undefined));
 }
+// Arbeitszeit für den Kraftverlauf. Zusatzübungen ohne gespeicherte Zeit zählen mit der Vorgabe von 40 s,
+// Grundübungen nach der Satzzahl, auch wenn nur ein Wert für alle Sätze eingetragen ist.
+const workOf = (l) => l.work ?? (l.isExtra ? EXTRA.work : profileFor(setsOf(l), app.settings.times[setsOf(l)])?.work) ?? null;
 const power = (l) => L.powerIndex(l, timesOf(l));
 const saveSettings = () => S.local.set(`eh_settings_${me()}`, app.settings);
 const saveDraft = () => S.local.set(`eh_draft_${me()}`, app.blocks.length ? { at: Date.now(), blocks: app.blocks } : null);
@@ -319,7 +322,7 @@ function blockEditor(block, { onChange, onRemove, history }) {
   const title = h('button', { type: 'button', class: 'pick', onclick: () => pickExercise((ex) => {
     if (history) Object.assign(block, newBlock(ex, block.isExtra), { notes: block.notes });
     else Object.assign(block, { exerciseId: ex.id, name: ex.name });
-    drawTitle(); drawGuide(); drawExtra(); cells = []; draw(); height.value = block.height ?? ''; onChange();
+    drawTitle(); drawGuide(); drawTrend(); drawExtra(); cells = []; draw(); height.value = block.height ?? ''; onChange();
   }) });
   const drawTitle = () => title.replaceChildren(block.exerciseId ? `${block.exerciseId}: ${block.name}` : block.name || 'Übung zuordnen', h('small', {}, 'Übung ändern'));
   const guide = h('div');
@@ -330,10 +333,12 @@ function blockEditor(block, { onChange, onRemove, history }) {
   // Intervall und Timer gibt es nur für Zusatzübungen im laufenden Training
   const extra = h('div', { style: 'margin:.75rem 0' });
   const drawExtra = () => extra.replaceChildren(...(history && block.isExtra ? [extraPanel(block)] : []));
-  drawTitle(); drawGuide(); draw(); drawExtra();
+  const trend = h('div');
+  const drawTrend = () => trend.replaceChildren((history && strengthPanel(block.exerciseId, history())) || '');
+  drawTitle(); drawGuide(); drawTrend(); draw(); drawExtra();
   return h('section', { class: 'block' },
     h('div', { class: 'block-head' }, title, onRemove && iconButton('close', 'Übung entfernen', onRemove)),
-    guide, hint,
+    guide, hint, trend,
     h('div', { class: 'fields' },
       h('div', { class: 'field' }, h('span', {}, 'Kolben'), pistons),
       h('label', { class: 'field' }, h('span', {}, 'Höhe in cm'), height),
@@ -912,6 +917,95 @@ async function importCsv(input) {
     r.logs.length > 0 && go));
 }
 
+// ---------- Kraftverlauf einer Übung ----------
+// Punkte sind Trainings, die Linie verbindet die Monatsmittel. Die Zeitachse ist maßstäblich.
+function trendPlot(series, { refText, piston }) {
+  const W = innerWidth < 600 ? 340 : 640, H = 220, X = 40, B = 24, T = 12;
+  const months = L.strengthBy(series, 7);
+  const first = series[0].date, days = Math.max(1, L.daysBetween(first, series.at(-1).date));
+  const values = series.map((p) => p.kg);
+  const top = Math.max(...values), low = Math.min(...values), span = Math.max(top - low, top * 0.1);
+  const lo = Math.max(0, low - span * 0.15), hi = top + span * 0.15;
+  const x = (date) => (series.length === 1 ? (W + X) / 2 : X + 10 + (L.daysBetween(first, date) / days) * (W - X - 20));
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const raw = (hi - lo) / 4;
+  const gap = [1, 2, 5, 10, 20, 25, 50].find((s) => s >= raw) ?? 50;
+  const ticks = [];
+  for (let v = Math.ceil(lo / gap) * gap; v <= hi; v += gap) ticks.push(v);
+  // Beschriftet werden Jahreswechsel, bei kurzen Verläufen Anfang und Ende
+  const years = [];
+  for (let yr = Number(first.slice(0, 4)) + 1; yr <= Number(series.at(-1).date.slice(0, 4)); yr++) years.push(`${yr}-01-01`);
+  const text = (px, py, t, anchor) => h('text', { x: px, y: py, 'text-anchor': anchor }, t);
+  const tip = h('div', { class: 'tip tip-wrap', hidden: true });
+  const mark = h('circle', { class: 'dot', r: 5.5, visibility: 'hidden' });
+  const hide = () => { tip.hidden = true; mark.setAttribute('visibility', 'hidden'); };
+  const showTip = (e) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * W;
+    const p = series.reduce((a, b) => (Math.abs(x(b.date) - px) <= Math.abs(x(a.date) - px) ? b : a));
+    const n = setsOf(p.log);
+    // Mehr als P12 hergibt, geht nur mit P26
+    const on = p.kg > L.kgFor(piston, L.MAX_LEVEL) ? '26' : piston;
+    mark.setAttribute('visibility', 'visible'); mark.setAttribute('cx', x(p.date)); mark.setAttribute('cy', y(p.kg));
+    tip.hidden = false;
+    tip.replaceChildren(h('b', {}, fmtDate(p.date)),
+      h('span', {}, `${n} × ${p.work} s: ${listLevels(p.log.levels, p.log.piston)}, im Schnitt ${de(p.raw)} kg`),
+      h('span', {}, `Umgerechnet auf ${refText}: `, val('kg', `${de(p.kg)} kg`), `, etwa ${level(L.levelFor(on, p.kg, step()))} mit P${on}`));
+    // Der Hinweis bleibt im Diagramm und steht dort, wo Platz ist
+    tip.style.left = `${Math.min(68, Math.max(32, (x(p.date) / W) * 100))}%`;
+    tip.style.top = `${(y(p.kg) / H) * 100}%`;
+    tip.classList.toggle('below', y(p.kg) < H / 2);
+  };
+  const svg = h('svg', { class: 'plot', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Kraftverlauf, ${plural(series.length, 'Training', 'Trainings')} von ${fmtDate(first)} bis ${fmtDate(series.at(-1).date)}, umgerechnet von ${de(series[0].kg)} auf ${de(series.at(-1).kg)} kg` },
+    ticks.map((v) => [h('line', { class: 'gridline', x1: X, x2: W, y1: y(v), y2: y(v) }), text(X - 8, y(v) + 4, de(v), 'end')]),
+    years.map((d) => [h('line', { class: 'gridline', x1: x(d), x2: x(d), y1: T, y2: H - B }), x(d) < W - 20 && text(x(d), H - 4, d.slice(0, 4), 'middle')]),
+    !years.length && [text(x(first), H - 4, shortDate(first), series.length > 1 ? 'start' : 'middle'), days > 20 && text(W - 10, H - 4, shortDate(series.at(-1).date), 'end')],
+    series.map((p) => h('circle', { class: 'dot faint', cx: x(p.date), cy: y(p.kg), r: 4 })),
+    h('polyline', { class: 'series', points: months.map((m) => `${x(m.date)},${y(m.kg)}`).join(' ') }),
+    mark,
+    h('rect', { class: 'hit', x: X, y: 0, width: W - X, height: H, onpointermove: showTip, onpointerdown: showTip, onpointerleave: hide }));
+  return h('div', { class: 'chart chart-kg' }, svg, tip);
+}
+
+// Umgerechnet wird auf das laufende Intervall, bei Zusatzübungen auf deren eigenes.
+function strengthRef(isExtra, exerciseId) {
+  if (isExtra) return { work: extraOf({ exerciseId })?.work ?? EXTRA.work };
+  const { sets, times } = currentInterval();
+  return times ? { sets, work: times.work } : { sets: 4, work: TIMES[4].work };
+}
+// logs: eine Übung, neueste zuerst
+function strengthOf(logs) {
+  const ref = strengthRef(logs[0].isExtra, logs[0].exerciseId);
+  return { ref, refText: ref.sets ? `${ref.sets} × ${ref.work} s` : `Sätze mit ${ref.work} s`, series: L.strengthSeries(logs, workOf, ref.work) };
+}
+function strengthView(logs) {
+  const { refText, series } = strengthOf(logs);
+  if (!series.length) return h('p', { class: 'small muted' }, 'Für einen Kraftverlauf fehlen Kolben oder Zeiten.');
+  const years = L.strengthBy(series, 4);
+  const missing = logs.length - series.length;
+  return h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, `Last in kg, umgerechnet auf ${refText}. Punkte sind Trainings, die Linie ist der Schnitt je Monat.`),
+    trendPlot(series, { refText, piston: series.at(-1).log.piston }),
+    years.length > 1 && h('dl', { class: 'stats years num' }, years.map((y, i) => {
+      const diff = i ? Math.round((y.kg / years[i - 1].kg - 1) * 100) : 0;
+      return h('div', {}, h('dt', {}, y.key), h('dd', { class: 'v-kg' }, `${de(y.kg)} kg`),
+        i > 0 && h('span', { class: `small ${diff > 0 ? 'up' : diff < 0 ? 'down' : 'muted'}` }, `${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${Math.abs(diff)} %`));
+    })),
+    h('p', { class: 'small muted' }, 'Kurze Sätze erlauben mehr Last als lange. Das gleicht die Umrechnung aus. Sie ist ein Näherungswert aus echten Trainings, keine Angabe von Eisenhorn.',
+      missing > 0 && ` ${plural(missing, 'Training fehlt', 'Trainings fehlen')}, weil Kolben oder Zeiten nicht bekannt sind.`));
+}
+// Aufklappbar bei jeder Übung im Training
+function strengthPanel(exerciseId, logs) {
+  if (!logs.some((l) => L.avgKg(l) != null)) return null;
+  const body = h('div');
+  const draw = () => { if (!body.firstChild) body.append(strengthView(logs)); };
+  const open = app.trendOpen.has(exerciseId);
+  if (open) draw();
+  return h('details', { class: 'more', open, ontoggle: (e) => {
+    if (e.target.open) { app.trendOpen.add(exerciseId); draw(); } else app.trendOpen.delete(exerciseId);
+  } }, h('summary', {}, 'Kraftverlauf'), body);
+}
+
 // ---------- Fortschritt ----------
 function plot({ points, bars, goal, unit, label, kind }) {
   const W = innerWidth < 600 ? 340 : 640, H = 220, X = 40, B = 24, T = 12;
@@ -966,7 +1060,9 @@ function renderProgress() {
     const items = [...(groups.get(app.progressKey) ?? [])].reverse();
     if (!items.length) return;
     const best = items.reduce((a, b) => (L.maxKg(b) > L.maxKg(a) ? b : a));
-    const diff = L.avgKg(items.at(-1)) - L.avgKg(items[0]);
+    const { series, refText } = strengthOf([...items].reverse());
+    const even = new Map(series.map((p) => [p.log, p.kg]));
+    const diff = series.length ? series.at(-1).kg - series[0].kg : 0;
     const byPower = app.progressMode === 'power';
     const value = byPower ? power : L.avgKg;
     const shown = items.filter((l) => value(l) != null);
@@ -974,15 +1070,16 @@ function renderProgress() {
     box.replaceChildren(
       h('dl', { class: 'stats num' },
         h('div', {}, h('dt', {}, 'Schwerster Satz'), h('dd', { class: 'v-kg' }, `${de(L.maxKg(best), 2)} `, h('small', {}, `kg am ${fmtDate(best.date, { day: '2-digit', month: '2-digit', year: '2-digit' })}`))),
-        h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', { class: diff > 0 ? 'up' : diff < 0 ? 'down' : null }, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg im Schnitt'))),
+        h('div', {}, h('dt', {}, 'Seit dem ersten Mal'), h('dd', { class: diff > 0 ? 'up' : diff < 0 ? 'down' : null }, `${diff > 0 ? '+' : diff < 0 ? '−' : ''}${de(Math.abs(diff))} `, h('small', {}, 'kg umgerechnet'))),
         h('div', {}, h('dt', {}, 'Trainiert'), h('dd', {}, `${items.length} `, h('small', {}, 'Mal')))),
-      h('div', { class: 'seg', role: 'group', 'aria-label': 'Diagramm zeigt' }, [['kg', 'Last'], ['power', 'Power-Index']].map(([v, t]) => button(t, () => { app.progressMode = v; draw(); }, '', { 'aria-pressed': String(app.progressMode === v) }))),
-      shown.length === items.length ? '' : h('p', { class: 'small muted' }, `${plural(items.length - shown.length, 'Training fehlt', 'Trainings fehlen')} im Power-Index, weil die Zeiten nicht bekannt sind. Für Grundübungen trägst du sie unter „Mehr“ ein.`),
-      !shown.length ? '' : plot({ kind: byPower ? 'power' : 'kg', unit: byPower ? 'Power-Index je Training' : 'Durchschnittslast je Training in kg', label: `Verlauf ${byPower ? 'des Power-Index' : 'der Durchschnittslast'}, ${shown.length} Trainings`,
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Diagramm zeigt' }, [['strength', 'Kraft'], ['kg', 'Last'], ['power', 'Power']].map(([v, t]) => button(t, () => { app.progressMode = v; draw(); }, '', { 'aria-pressed': String(app.progressMode === v) }))),
+      app.progressMode === 'strength' ? strengthView([...items].reverse()) : '',
+      app.progressMode === 'strength' || shown.length === items.length ? '' : h('p', { class: 'small muted' }, `${plural(items.length - shown.length, 'Training fehlt', 'Trainings fehlen')} im Power-Index, weil die Zeiten nicht bekannt sind. Für Grundübungen trägst du sie unter „Mehr“ ein.`),
+      app.progressMode === 'strength' || !shown.length ? '' : plot({ kind: byPower ? 'power' : 'kg', unit: byPower ? 'Power-Index je Training' : 'Durchschnittslast je Training in kg', label: `Verlauf ${byPower ? 'des Power-Index' : 'der Durchschnittslast'}, ${shown.length} Trainings`,
         points: shown.map((l) => ({ x: L.daysBetween(items[0].date, items.at(-1).date) > 300 ? fmtDate(l.date, { month: '2-digit', year: 'numeric' }) : shortDate(l.date), y: value(l), tip: `${fmtDate(l.date)}: ${de(value(l))} ${unit}` })) }),
       h('details', { class: 'more' }, h('summary', {}, 'Als Tabelle'), h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'), h('th', { class: 'num' }, 'Power'))),
-        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num v-kg' }, `${de(L.avgKg(l))} kg`), h('td', { class: 'num v-power' }, power(l) == null ? '–' : de(power(l))))))))));
+        h('thead', {}, h('tr', {}, h('th', {}, 'Datum'), h('th', {}, 'Sätze'), h('th', { class: 'num' }, 'Schnitt'), h('th', { class: 'num' }, 'Umgerechnet'), h('th', { class: 'num' }, 'Power'))),
+        h('tbody', { class: 'num' }, [...items].reverse().map((l) => h('tr', {}, h('td', {}, fmtDate(l.date)), h('td', {}, `P${l.piston} ${l.levels.map(level).join(' / ')}`), h('td', { class: 'num v-kg' }, `${de(L.avgKg(l))} kg`), h('td', { class: 'num v-kg' }, even.has(l) ? `${de(even.get(l))} kg` : '–'), h('td', { class: 'num v-power' }, power(l) == null ? '–' : de(power(l))))))))));
   }
   draw();
   const counts = Object.entries(GROUPS).map(([id, g]) => ({ name: g.name, n: recent.filter((l) => l.group === id).length }));
