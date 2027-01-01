@@ -55,6 +55,10 @@ In der Firebase-Konsole unter Firestore, `users`, dein Nutzername: Feld `role` a
 
 Unter „Mehr“ kann sich jede Person mit dem eigenen mike5-Konto verbinden. Das Passwort geht direkt vom Gerät an eisenhorn.com und wird nicht gespeichert, auf dem Gerät bleibt nur ein Sitzungs-Token. Gelesen wird der laufende Wochenplan mit Big 5, Assistance und Core, geschrieben wird nichts. Assistance bringt ein eigenes Intervall mit, Core hat in mike5 keines (jede Übung einmal, bis nichts mehr geht). Ein selbst gewähltes Intervall einer Zusatzübung geht vor. Welche Assistance- und Core-Übungen die App zeigt, richtet sich nach der gewählten Grundübung, nicht nach dem Wochentag. Der Zugang ist nicht offiziell dokumentiert. Fällt er aus, gilt der Jahresplan aus `plan.js` mit dem zuletzt geladenen Stand.
 
+## Kraftverlauf
+
+Bei jeder Übung im Training und unter „Fortschritt“ zeigt ein Diagramm die Kraft über Monate und Jahre. Weil bei kurzen Sätzen mehr Last geht als bei langen, rechnet die App jede Last auf das laufende Intervall um: `kg × (Arbeitszeit / Arbeitszeit des laufenden Intervalls) ^ 0,2` (`FATIGUE` in `logic.js`). Der Exponent ist aus 388 Grundübungen von 2023 bis 2026 geschätzt und stammt nicht von Eisenhorn. Satzzahl und Pause gehen nicht einzeln ein: Zwei Intervalle mit gleicher Arbeitszeit, aber verschiedener Satzzahl, gelten als gleich schwer. Zusatzübungen ohne gespeicherte Zeit zählen mit 40 s.
+
 ## Bekannte Grenze
 
 Die App prüft Passwörter selbst im Browser. Die Datenbank weiß deshalb nicht, wer zugreift: Wer die Schnittstelle kennt, kann Trainingseinträge lesen, ändern und löschen und Passwort-Hashes einzelner Konten abrufen oder überschreiben. Abhilfe schafft nur der Umstieg auf Firebase Authentication.

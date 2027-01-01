@@ -154,6 +154,34 @@ export function powerIndex(log, times) {
 
 export const avgLevel = (log) => mean(log.levels);
 
+// ---------- Kraftverlauf über alle Intervalle ----------
+// Je länger ein Satz dauert, desto weniger Last geht. Die Last wird deshalb auf eine gemeinsame
+// Arbeitszeit umgerechnet: kg × (Arbeitszeit / Bezugszeit) ^ fatigue. Der Wert 0,2 stammt aus
+// 388 Grundübungen von 2023 bis 2026 (90 % Streubereich 0,12 bis 0,26), keine Vorgabe von Eisenhorn. Ihn je
+// Übung zu lernen, sagte neue Wechsel dort nicht genauer voraus.
+// Satzzahl und Pause stecken nur mittelbar darin, weil sie dort immer gemeinsam mit der Arbeitszeit wechseln.
+export const FATIGUE = 0.2;
+
+// Verlauf einer Übung, älteste zuerst. workOf liefert die Arbeitszeit eines Eintrags oder null, refWork ist die
+// Arbeitszeit des Intervalls, auf das umgerechnet wird. kg ist die umgerechnete, raw die bewegte Last.
+export function strengthSeries(logs, workOf, refWork) {
+  return logs.filter((l) => l.date && avgKg(l) != null && workOf(l)).sort((a, b) => -byNewest(a, b))
+    .map((log) => ({ log, date: log.date, work: workOf(log), raw: avgKg(log), kg: avgKg(log) * (workOf(log) / refWork) ** FATIGUE }));
+}
+// Mittelwert je Abschnitt des Datums: 7 Zeichen für Monate, 4 für Jahre
+export function strengthBy(series, chars) {
+  const parts = new Map();
+  for (const p of series) parts.set(p.date.slice(0, chars), [...(parts.get(p.date.slice(0, chars)) ?? []), p]);
+  return [...parts].map(([key, ps]) => ({ key, n: ps.length, kg: mean(ps.map((p) => p.kg)),
+    date: addDays(ps[0].date, Math.round(mean(ps.map((p) => daysBetween(ps[0].date, p.date))))) }));
+}
+// Stufe, deren Last am nächsten liegt
+export function levelFor(piston, kg, step = 0.5) {
+  let best = MIN_LEVEL;
+  for (let l = MIN_LEVEL; l <= MAX_LEVEL; l += step) if (Math.abs((kgFor(piston, l) ?? Infinity) - kg) < Math.abs((kgFor(piston, best) ?? Infinity) - kg) - 1e-9) best = l;
+  return best;
+}
+
 // Sucht je Eintrag das jeweils VORHERIGE Training derselben Übung und markiert Bestwerte.
 export function annotate(logs) {
   const out = new Map();

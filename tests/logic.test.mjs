@@ -302,3 +302,23 @@ test('Nachholen: nur am Wochenende, nach Wochenziel und Seltenheit', () => {
   assert.deepEqual(ids([...week, entry('2027-01-09', '14')], '2027-01-09'), ['26']);
   assert.deepEqual(ids([...week, entry('2027-01-10', '14')], '2027-01-10'), []);
 });
+
+test('Kraftverlauf: lange Sätze zählen mehr als kurze mit derselben Last', () => {
+  const work = { 3: 80, 6: 30 };
+  const logs = [
+    log({ id: 'c', date: '2026-02-02', sets: Array(6).fill('S7') }),
+    log({ id: 'a', date: '2025-11-03', sets: Array(3).fill('S7') }),
+    log({ id: 'b', date: '2025-11-10', sets: Array(6).fill('S7') }),
+    log({ id: 'x', date: '2025-11-11', piston: '' }), // Kolben unbekannt
+    log({ id: 'y', date: '2025-11-12', sets: ['S7', 'S7'] }), // Zeiten unbekannt
+  ];
+  const s = L.strengthSeries(logs, (l) => work[l.levels.length] ?? null, 30);
+  assert.deepEqual(s.map((p) => p.log.id), ['a', 'b', 'c']);
+  assert.equal(s[1].kg, 52);
+  assert.equal(s[0].raw, 52);
+  assert.ok(Math.abs(s[0].kg - 52 * (80 / 30) ** 0.2) < 1e-9);
+  const months = L.strengthBy(s, 7);
+  assert.deepEqual(months.map((m) => [m.key, m.n, m.date]), [['2025-11', 2, '2025-11-07'], ['2026-02', 1, '2026-02-02']]);
+  assert.deepEqual(L.strengthBy(s, 4).map((y) => y.key), ['2025', '2026']);
+  assert.deepEqual([L.levelFor('26', 63), L.levelFor('26', 59), L.levelFor('26', 59, 1), L.levelFor('12', 99)], [8, 7.5, 8, 12]);
+});
